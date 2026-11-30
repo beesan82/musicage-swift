@@ -1,0 +1,84 @@
+# Codemagic: signed build -> TestFlight for the MUSICAGE Swift spike.
+# Started manually from the Codemagic UI only (no `triggering`), to save build minutes.
+# Modelled on pocket-agent-ios/codemagic.yaml; no remote Swift packages here.
+#
+# One-time setup, done by the user (see SPIKE.md "佐事の手作業"; no secrets in this repo):
+#   1. Apple Developer: create the App ID for the bundle ID below.
+#      (ShazamKit is not used by this spike; enable the ShazamKit App Service
+#      on this App ID before the ear starts matching.)
+#   2. App Store Connect: create the app record for that bundle ID, then put its
+#      numeric Apple ID into APP_STORE_APPLE_ID below.
+#   3. Apple Developer: create an App Store provisioning profile for the bundle ID;
+#      Codemagic: Settings -> codemagic.yaml settings -> Code signing identities ->
+#      Fetch profiles. The existing Apple Distribution certificate can be reused.
+#   5. Watch companion (WATCH.md): also create the App ID and an App Store
+#      profile for com.musicage.app.swift.watchkitapp and Fetch it the same
+#      way; `xcode-project use-profiles` is expected to apply both profiles.
+#   4. Codemagic: add this repository as an app. The App Store Connect API key
+#      integration already exists as "Pocket Agent ASC" and is reused here.
+workflows:
+  ios-testflight:
+    name: MUSICAGE Swift spike -> TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Pocket Agent ASC
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        # Provisional; must match MUSICAGE_BUNDLE_ID in project.yml.
+        bundle_identifier: com.musicage.app.swift
+      vars:
+        XCODE_PROJECT: MusicageSpike.xcodeproj
+        XCODE_SCHEME: MusicageSpike
+        # Fill in after step 2 (the numeric Apple ID of the App Store Connect record).
+        APP_STORE_APPLE_ID: ""
+      xcode: "27.0"
+    scripts:
+      - name: Fetch bundled fonts (not tracked in git; identical files live in the Expo repo)
+        script: sh tools/fetch_fonts.sh
+      - name: Placeholder app icon (generated; TestFlight requires a 1024 px icon)
+        script: |
+          ICON=App/MusicageSpike/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          if [ ! -f "$ICON" ]; then
+            python3 tools/make_spike_icon.py "$ICON"
+          fi
+          file "$ICON"
+          # Watch companion icon (same placeholder art; a missing watch icon
+          # fails App Store Connect processing after upload).
+          WATCH_ICON=Watch/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          if [ ! -f "$WATCH_ICON" ]; then
+            python3 tools/make_spike_icon.py "$WATCH_ICON"
+          fi
+          file "$WATCH_ICON"
+      - name: Package tests on the macOS host (results only; do not block the build)
+        ignore_failure: true
+        script: |
+          swift test --package-path Packages/MusicageCore
+          swift test --package-path Packages/MusicageTypeset
+          swift test --package-path Packages/MusicageEar
+      - name: Generate Xcode project (XcodeGen)
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Apply signing profiles
+        script: xcode-project use-profiles
+      - name: Set build number (latest TestFlight build + 1)
+        script: |
+          if [ -z "$APP_STORE_APPLE_ID" ]; then
+            echo "APP_STORE_APPLE_ID is empty: fill it in codemagic.yaml after the App Store Connect record exists." >&2
+            exit 1
+          fi
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          agvtool new-version -all $((LATEST + 1))
+      - name: Build signed ipa
+        script: |
+          xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Internal testing only, as in pocket-agent-ios.
+        submit_to_testflight: false

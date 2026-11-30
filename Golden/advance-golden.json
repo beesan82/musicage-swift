@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "pending",
+    "expoCommit": null,
+    "measuredAt": null,
+    "measuredOn": null,
+    "note": "Expected values not filled in yet: the Expo test suite measures only with synthetic stand-in fonts, so no real Skia advance could be transcribed. See SPIKE.md."
+  },
+  "cases": [
+    { "id": "mincho-date-brackets", "fontKey": "mincho", "weight": "regular", "fontFile": "ShipporiMincho-Regular.ttf", "sizePx": 40, "text": "（水）１１月", "expected": null },
+    { "id": "mincho-vertical-mix", "fontKey": "mincho", "weight": "regular", "fontFile": "ShipporiMincho-Regular.ttf", "sizePx": 40, "text": "ためしの「たてぐみ」ー、いち。", "expected": null },
+    { "id": "mincho-old-kana", "fontKey": "mincho-old", "weight": "regular", "fontFile": "ZenOldMincho-Regular.ttf", "sizePx": 40, "text": "かなカナ漢字ー、。", "expected": null },
+    { "id": "gothic-digits-clock", "fontKey": "gothic", "weight": "regular", "fontFile": "ZenKakuGothicNew-Regular.ttf", "sizePx": 64, "text": "09:05:07", "expected": null },
+    { "id": "gothic-bold-latin", "fontKey": "gothic", "weight": "bold", "fontFile": "ZenKakuGothicNew-Bold.ttf", "sizePx": 40, "text": "ABCxyz 0123", "expected": null },
+    { "id": "gothic-heavy-kana", "fontKey": "gothic-heavy", "weight": "regular", "fontFile": "DelaGothicOne-Regular.ttf", "sizePx": 40, "text": "てすとの　ぎょう", "expected": null },
+    { "id": "gothic-round-brackets", "fontKey": "gothic-round", "weight": "regular", "fontFile": "ZenMaruGothic-Regular.ttf", "sizePx": 28, "text": "「かぎ」『二重』【隅】（丸）", "expected": null },
+    { "id": "brush-kana", "fontKey": "brush", "weight": "regular", "fontFile": "YujiSyuku-Regular.ttf", "sizePx": 40, "text": "たて、よこ、ためし。", "expected": null }
+  ]
+}
