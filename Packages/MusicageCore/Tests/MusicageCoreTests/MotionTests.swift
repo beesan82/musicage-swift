@@ -107,6 +107,82 @@ final class MotionTests: XCTestCase {
         XCTAssertEqual(at { $0.entrance = .fade; $0.elapsedMs = 300; $0.hold = .pulse; withOnset(300)(&$0) }.scale, 1.06, accuracy: 1e-10)
     }
 
+    // MARK: - drop / rise / slide entrances and exits (ported with the same values)
+
+    func testDropStartsAboveAndSettles() {
+        let t0 = at { $0.entrance = .drop; $0.elapsedMs = 0 }
+        XCTAssertEqual(t0.dy, -40)
+        XCTAssertEqual(t0.opacity, 0)
+        XCTAssertEqual(at { $0.entrance = .drop; $0.elapsedMs = 420 }, .identity)
+        XCTAssertEqual(at { $0.entrance = .drop; $0.elapsedMs = 5000 }, .identity)
+    }
+
+    func testRiseStartsBelow() {
+        let t0 = at { $0.entrance = .rise; $0.elapsedMs = 0 }
+        XCTAssertEqual(t0.dy, 24)
+        XCTAssertEqual(t0.opacity, 0)
+        XCTAssertEqual(at { $0.entrance = .rise; $0.elapsedMs = 420 }, .identity)
+    }
+
+    func testSlideComesFromTheLeft() {
+        func s(_ glyphIndex: Int, _ elapsedMs: Double, glyphCount: Int = 5) -> GlyphTransform {
+            at { $0.entrance = .slide; $0.glyphIndex = glyphIndex; $0.glyphCount = glyphCount; $0.elapsedMs = elapsedMs }
+        }
+        XCTAssertEqual(s(0, 0), GlyphTransform(dx: -56, dy: 0, scale: 1, opacity: 0, rotateDeg: 0))
+        XCTAssertEqual(s(2, 59).dx, -56)
+        var previous = -Double.infinity
+        for ms in stride(from: 0.0, through: 500.0, by: 10.0) {
+            let dx = s(1, ms).dx
+            XCTAssertLessThanOrEqual(dx, 0)
+            XCTAssertGreaterThanOrEqual(dx, previous)
+            previous = dx
+        }
+        XCTAssertEqual(s(4, 4 * 30 + 360), .identity)
+        XCTAssertLessThanOrEqual(Motion.entranceDurationMs(.slide, glyphCount: 60) - 360, 600 + 1e-9)
+    }
+
+    func testExitKindIsDerivedFromEntrance() {
+        XCTAssertEqual(Motion.exitForEntrance(.drop), .fall)
+        XCTAssertEqual(Motion.exitForEntrance(.rise), .rise)
+        XCTAssertEqual(Motion.exitForEntrance(.print), .trace)
+        XCTAssertEqual(Motion.exitForEntrance(.fade), .fade)
+        XCTAssertEqual(Motion.exitForEntrance(.cut), .cut)
+        XCTAssertEqual(Motion.exitForEntrance(.slide), .slide)
+    }
+
+    func testCutExitsInstantly() {
+        XCTAssertEqual(Motion.exitDurationMs(.cut, glyphCount: 5, periodMs: 1000), 0)
+        XCTAssertEqual(at { $0.entrance = .cut; $0.exiting = true; $0.elapsedMs = 0 }.opacity, 0)
+    }
+
+    func testDropLineFallsAndSlideLineSlidesOff() {
+        let fall = at { $0.entrance = .drop; $0.exiting = true; $0.elapsedMs = 160; $0.periodMs = 1000 }
+        XCTAssertEqual(fall.dy, 15, accuracy: 1e-10)
+        XCTAssertEqual(fall.opacity, 0.5, accuracy: 1e-10)
+        XCTAssertEqual(at { $0.entrance = .drop; $0.exiting = true; $0.elapsedMs = 320; $0.periodMs = 1000 }.opacity, 0)
+
+        let slide = at { $0.entrance = .slide; $0.exiting = true; $0.elapsedMs = 160; $0.periodMs = 1000 }
+        XCTAssertEqual(slide.dx, 12, accuracy: 1e-10)
+        XCTAssertEqual(slide.dy, 0)
+        XCTAssertEqual(slide.opacity, 0.5, accuracy: 1e-10)
+        XCTAssertEqual(at { $0.entrance = .slide; $0.exiting = true; $0.elapsedMs = 320; $0.periodMs = 1000 }.opacity, 0)
+    }
+
+    func testPrintLineErasesFromTheTail() {
+        func o(_ glyphIndex: Int, _ elapsedMs: Double) -> Double {
+            at { $0.entrance = .print; $0.exiting = true; $0.elapsedMs = elapsedMs; $0.glyphIndex = glyphIndex; $0.glyphCount = 5 }.opacity
+        }
+        XCTAssertLessThan(o(4, 100), 1)
+        XCTAssertEqual(o(0, 100), 1)
+        let total = Motion.exitDurationMs(.print, glyphCount: 5, periodMs: 0)
+        XCTAssertEqual(total, 110 + 45 * 4)
+        XCTAssertEqual(o(0, total), 0)
+    }
+
+    func testExitWaitsForNegativeElapsed() {
+        XCTAssertEqual(at { $0.entrance = .fade; $0.exiting = true; $0.elapsedMs = -50 }, .identity)
+    }
+
     func testLowConfidenceQuartersTheBeat() {
         XCTAssertEqual(at { $0.hold = .pulse; withOnset()(&$0); $0.confidence = 0.4 }.scale, 1.015, accuracy: 1e-10)
         XCTAssertEqual(at { $0.hold = .pulse; withOnset()(&$0); $0.confidence = 0.5 }.scale, 1.06, accuracy: 1e-10)

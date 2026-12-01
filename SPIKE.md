@@ -4,11 +4,11 @@
 
 | 検討書の項目 | このスパイク | 状態 |
 | --- | --- | --- |
-| (a) 耳を Expo から切り離して単体で動かす | 「耳」タブ。RMS と 3 帯域まで。ShazamKit の照合は入れていない | ビルド済み・実機確認待ち |
-| (b) Core Text で縦組み 1 行を組む | 「字形」タブ。縦組みは Expo 版の自前の規則（案 A）で組む | ビルド済み・実機表示確認済み（2026-12-01） |
-| (c) 入りと滞留 `pulse` で 60fps を測る | 「字形」タブ。入りは `print` の 1 種 | **実機で合格（2026-12-01）**：10 秒平均 60.1 fps、最長フレーム 22.0 ms、長いフレーム 0、判定「合格（55fps 以上）」。字数 31・窓 10.0 秒・mincho 40px |
-| (d) 質感シェーダ 1 種を Metal に移す | 対象外（今回の依頼に含まれない） | 未着手 |
-| (e) 7 書体の計測値を Expo 版と突き合わせる | 「計測」タブと `Golden/advance-golden.json`。Expo 側の値はまだ入っていない | Core Text 側は実機計測済み（2026-12-01、`Golden/measured-coretext-2026-12-01.json`、8 ケース）。Expo 側の実測待ち |
+| (a) 耳を Expo から切り離して単体で動かす | 「耳」タブ。RMS と 3 帯域まで。ShazamKit の照合は後から追加（下記 §7.2） | ビルド済み・実機確認待ち（照合は App ID の ShazamKit App Service 有効化が前提） |
+| (b) Core Text で縦組み 1 行を組む | 「字形」タブ。縦組みは Expo 版の自前の規則（案 A）で組む | ビルド済み・実機表示確認済み（2026-12-01）。舞台化（行送り＋入り方の追加）は下記「7. 完成度上げ（2026-12-01 追加）」 |
+| (c) 入りと滞留 `pulse` で 60fps を測る | 「字形」タブ。入りは当初 `print` の 1 種、後に 6 種から選択可 | **実機で合格（2026-12-01）**：10 秒平均 60.1 fps、最長フレーム 22.0 ms、長いフレーム 0、判定「合格（55fps 以上）」。字数 31・窓 10.0 秒・mincho 40px |
+| (d) 質感シェーダ 1 種を Metal に移す | 当初は対象外。後に `paper` を移植（下記 §7.3） | 移植済み・コンパイル未検証（2026-12-01） |
+| (e) 7 書体の計測値を Expo 版と突き合わせる | 「計測」タブと `Golden/advance-golden.json` | Core Text 側は実機計測済み（2026-12-01）。Expo 側は端末外で算出した推定値を投入し、**8 ケース全てで差 0**（下記 §7.4）。残るは Expo 実機での書き出しによる最終確定のみ |
 
 **コンパイル確認済み。** 2026-12-01 に Codemagic 初回ビルド（build 1）が成功し、TestFlight 経由で実機に入っている。
 
@@ -66,7 +66,7 @@
 ### 照合の手順
 
 1. 「計測」タブを開くと、`Golden/advance-golden.json` の各ケースを、同梱フォントと Core Text で測った結果が並びます。字ごとの送り幅、ascent・descent、書体に無い字が出ます。
-2. 期待値（Expo 版の値）が入っているケースでは、字ごとの差と最大差も出ます。今はどのケースにも入っていないので「期待値なし（未投入）」と出ます。
+2. 期待値（Expo 版の値）が入っているケースでは、字ごとの差と最大差も出ます。2026-12-01 に Expo 側の推定値（§7.4）を全ケースへ投入済みで、実機の Core Text 計測との差は全ケース 0 と出るはずです。
 3. 右上の共有ボタンで、測った値を golden と同じ形式の JSON として書き出せます（`source.kind` が `coretext`）。「ログ」ボタンは同じ内容を端末のログ（subsystem `com.musicage.app.swift`、category `measure`）に出します。
 4. Expo 版の値が入ったら、同じ画面で差を読みます。**許容差は次のステップで決めます。** 差が出た時に「Expo 版に合わせて補正する」か「Core Text の値を正とする」かは、見た目の判定なので佐事が決めます（検討書 §2.1）。
 
@@ -106,15 +106,16 @@
 
 ### 初期値について
 
-フィクスチャは 8 ケース（7 ファイルすべてを 1 回以上使う）入れましたが、**`expected` はすべて `null` です。** Expo 版の既存テストから転記できる実フォントの値が 1 つも無かったためです。字の計測を扱うテスト（`idleComposition.test.ts` の曜日の重なりのテストと、`LyricStage.test.tsx`）は、どちらも「1 字 = 大きさ」などの架空のフォントで測っていて、Skia で同梱フォントを測った数値は持っていません。
+フィクスチャは 8 ケース（7 ファイルすべてを 1 回以上使う）入れましたが、当初は **`expected` はすべて `null`** でした。Expo 版の既存テストから転記できる実フォントの値が 1 つも無かったためです。字の計測を扱うテスト（`idleComposition.test.ts` の曜日の重なりのテストと、`LyricStage.test.tsx`）は、どちらも「1 字 = 大きさ」などの架空のフォントで測っていて、Skia で同梱フォントを測った数値は持っていません。
 
-**実データの投入は次のステップです。** 検討書 §2.5 のとおり、書き出しのスクリプトはこのリポジトリ側に置き、Expo 版は固定したコミットを読むだけにします。Skia（react-native-skia）を端末の外で動かして同梱フォントを測れるかは、まだ確かめていません。
+2026-12-01 に §7.4 の方法で Expo 側の推定値を投入しました（`source.kind` は正直に `expo-skia-estimate`）。実機の Expo 書き出しが取れたら、その値で置き換えて `expo-skia` に改めます。
 
 ## 3. 耳
 
 1. 「耳」タブで「聴く」を押す。初回はマイクの許可を求められる。
 2. 音を流し、RMS と低・中・高の値が動くことを見る。100Hz 付近の低い音なら「低」、1kHz 付近なら「中」が一番大きくなるはずです（パッケージのテストで正弦波を入れて確かめている性質。テストもまだ実行していない）。
 3. 「フレーム/秒」が 50 前後になることを見る（48kHz を 960 サンプルずつ区切るので 20ms ごとに 1 フレーム）。
+4. 照合（§7.2 を入れたビルド）：「曲を当てる」を押し、周囲の曲が認識されて曲名・アーティストが出ること、Watch にも曲名が届くことを見る。前提として App ID の ShazamKit App Service 有効化（§6 の 1）が要る。
 
 音声はクラスの外に出さず、保存もしません。外に出るのは `EarFrame`（時刻と 4 つの値）とエラーの種類だけで、Expo 版の決まりと同じです。
 
@@ -124,8 +125,8 @@
 
 - 組版は 1 行を 1 段（1 列）で中央に置くだけです。大きさの選び直し、折り返し、中央以外の置き場所、装飾、前後行はありません。縦組みの回転と句読点の寄せ（`verticalOrigin`）は `layout.ts` と同じ式です。
 - 拡縮の中心は字の箱の中央にしています。Expo 版の `GlyphLayer` がどこを中心にしているかは確かめていません。
-- 退場は無く、4 秒ごとに行が消えて入り直します。グロー、背景の質感、メーターも描いていません。
-- `Motion.swift` に移したのは `print`・`fade` の入りと `still`・`pulse` の滞留だけです。テストは `motion.test.ts` の該当ケースを同じ期待値で移しました。
+- グローとメーターは描いていません（背景の質感は項目 (d) で `paper` を移植。下記 §7）。
+- `Motion.swift` に移した入りは `cut`・`fade`・`print`・`drop`・`rise`・`slide`、滞留は `still`・`pulse` です。退場は入りから導かれる形（`exitForEntrance`）で移しました。テストは `motion.test.ts` の該当ケースを同じ期待値で移しました。`drop` / `rise` のバネは拍頭へのアンカー（`anticipationMs`）なしの形です。
 
 ## 5. 未実施事項
 
@@ -133,13 +134,47 @@
 - **パッケージのテストの実行。** Codemagic の macOS 上で `swift test` が回るようにしてありますが、まだ一度も実行していません。
 - **App Store Connect のアプリ登録と Codemagic のアプリ登録。** 佐事の手作業です（下記）。
 - **Expo 版の fps の読み取り。** 同じ場面の Expo 版の数字が無いと比べられません。Expo 版は既存の開発用表示で読める範囲に限ります（Expo 版には手を入れないため）。
-- **ShazamKit の照合、Metal のシェーダ（d）、Expo 版の計測値の投入（e の後半）。**
+- **Metal のシェーダ（d）と Expo 版の計測値の投入（e の後半）は §7 で実施。ShazamKit の照合も §7.2 で入れたが、実機確認は App Service 有効化の後。**
 
 ## 6. 佐事の手作業
 
-1. Apple Developer で App ID を作る（仮のバンドル ID は `com.musicage.app.swift`。変えるなら `project.yml` と `codemagic.yaml` も合わせて直す）。ShazamKit はこのスパイクでは使っていないので、App Service の有効化は照合を入れる時でよい。
+1. Apple Developer で App ID を作る（仮のバンドル ID は `com.musicage.app.swift`。変えるなら `project.yml` と `codemagic.yaml` も合わせて直す）。**§7.2 で ShazamKit 照合を入れたので、この App ID の App Services で ShazamKit を有効化すること**（entitlement キーは無く、有効化はポータル側だけ。Expo 版の `com.musicage.app` は有効化済み）。
 2. App Store Connect でアプリ登録を作る。名前は既存の「MUSICAGE」と同じにはできない。
 3. 2 の数字の Apple ID を `codemagic.yaml` の `APP_STORE_APPLE_ID` に入れる（空のままだとビルド番号の段で止まるようにしてある）。
 4. Apple Developer でこの ID 用の App Store プロファイルを作り、Codemagic の Code signing identities で取り込む。配布用の証明書は既存の物を使える。
 5. Codemagic にこのリポジトリをアプリとして追加し、`ios-testflight` を手動で開始する。App Store Connect の連携は既存の「Pocket Agent ASC」を使う。
 6. TestFlight から入れて、上の 1〜3 の手順で測る。
+
+## 7. 完成度上げ（2026-12-01 追加）
+
+スパイクの合格を受けて、Expo 版との差を縮める作業を足した記録です。いずれもコンパイル未検証（この環境に Swift ツールチェーンが無いため、次の Codemagic ビルドで初めて確かめます）。
+
+### 7.1 字形のステージ化
+
+- 「字形」タブに「見せ方」を追加：**舞台**（既定）と**並べる**（従来の行列配置、fps 計測の場面はこちら）。
+- 舞台は、創作の仮歌詞 8 行の台本（`StageScript`、実在曲の歌詞・曲名は使っていない）を 1 行ずつ中央に置き、4 秒ごとに入れ替える。各行は選んだ入りで入り、`pulse` で滞留し、入りから導かれる退場（`Motion.exitForEntrance`）で去る。Expo 版の核（行の入れ替え＋入り／退場の語彙）の最小移植。
+- 入りは `print`・`fade` に加えて `slide`・`rise`・`drop` を `motion.ts` から移植（`cut` と合わせて 6 種を UI で切替）。`drop` / `rise` のバネは拍頭アンカーなしの形。未移植は `scatter`・`trace`・`gather` の入りと `shake`・`breathe`・`drift` の滞留。
+- 前後行の表示、大きさの選び直し、演出（ディレクター）はまだ無い。
+
+### 7.2 耳への ShazamKit 照合
+
+- `MusicageEar` に照合を追加（`EarListener.startMatching` / `cancelMatching`、結果は `EarMatch` の素の値だけ）。方式は Expo 版ネイティブモジュールと同じ **SHSession + `matchStreamingBuffer`**：既存の単一タップのバッファを、照合中だけ `MatchSink` 経由でセッションにも流す。`SHManagedSession` は自前で録音を始めてこのエンジンとオーディオセッションを取り合うため不採用。
+- エラーコードは Expo 版の契約と同じ（`match_timeout` / `match_failed` / `invalid_match`、タイムアウトは Expo 版 `useEarRecognition` と同じ 20 秒）。ミス（該当なし）はエラーにせず照合を続けるのも Expo 版どおり。
+- 「耳」タブに「曲を当てる」を追加。当たると曲名・アーティストを表示し、Watch へ `WatchNowPlaying(state: "matched", title, artist)` を送る（WATCH.md の選択肢 (a) の実施）。歌詞 1 行は送らない：`SHMediaItem` に歌詞は無く、Expo 版は LRCLIB から曲名・アーティストで引いているため、歌詞の取得は本移植の範囲外。
+- 設定まわり：ShazamKit は **entitlement キーが無い**（App ID の App Service 有効化のみ）ので entitlements ファイルは作らない。`project.yml` にその旨のコメントと、マイク用途文言の更新（照合とフィンガープリントに言及）を入れた。有効化そのものは佐事の手作業（§6 の 1）。
+
+### 7.3 質感シェーダ（paper）の Metal 移植
+
+- 移植対象は **`paper`（和紙）＋共通プレリュード**。根拠：Expo 版の質感は背景専用シェーダ 4 種（`paper` / `grain` / `void` / `scan`、字には掛からない）で、`paper` はパレットファミリー 8 件中 3 件＋開発フィクスチャ曲に使われる最多の顔であり、プレリュードの全ヘルパ（`hash21` / `vnoise` / `fbm3` / 灯 / 枠 / 拍リフト）を使う上位集合でもある。出典は Expo 版 `src/textures/textureShader.ts`（プレリュード）と `src/textures/paper.ts`（本体）。
+- 実装：`App/MusicageSpike/Glyph/TextureShaders.metal` に MSL で移植し、字形タブの Canvas で字の下に全面フィル（Expo 版の `TextureBackground` の位置）。SwiftUI の `colorEffect` ではなく描画フィルとして使う形で、uniform は `PaperTexture.swift` のドライバが供給する（pulse / low / energy は模擬拍から、lamp は `surfaceModel.ts` のフォロワ、focus は `IDLE_FOCUS`、drop は 0 固定＝このタブに認識ドロップは無い）。
+- 数式の双子 `src/textures/surfaceModel.ts` も `MusicageCore/SurfaceModel.swift` に移植し、仕様の数値目標（中心 ≤42/255、四隅 ≤12/255、拍リフト ≤5/255 など）をスパイク側パレットでテストに固定した（平均 18〜22/255 の目標は Expo 側パレット地色前提のため未移植）。
+- 移植時の取り決め：色は sRGB の素の数値のまま（線形化しない、Expo 側と同じ）、計算は float 精度（`hash21` は half では壊れる）、座標は pt のローカル座標（SkSL の fragCoord と同じ基準のつもり）。**実機で簀目の周期が 3 倍／1/3 倍に見えたら displayScale の掛け忘れ**なので、その時は `position` にスケールを掛ける。
+- 未移植：`grain` / `void` / `scan`（material 関数の差し替えで足せる形にしてある）、灯の焦点を行の bounds に追随させる動き、認識ドロップの暗転（uniform は用意済みで 0 固定）。
+
+### 7.4 計測の突き合わせ（Expo 側の値）
+
+- Expo 側の測り方の正本は `src/typesetting/fontMeasure.ts` の `advanceMeasure`：コードポイントごとに `getGlyphWidths(getGlyphIDs(char))` の合計、ascent / descent は `getMetrics()`（Skia の符号）。フォントは `Skia.Font(typeface, sizePx)` の既定設定。
+- 端末の外で同じ定義で測れたため、実機書き出しを待たずに値を用意した。Node 上で fontkit により同梱フォントの hmtx 送り幅と hhea メトリクスから算出し、CanvasKit（Skia WASM、`setLinearMetrics(true)` / hinting なし）で照合。結果は `Golden/measured-expo-2026-12-01.json`（`source.kind` は実機実測ではないため `expo-skia-estimate`）と差分表 `Golden/measure-diff-2026-12-01.txt`。
+- **結果：8 ケース全てで Core Text 実機値と完全一致（送り幅・ascent・descent とも差 0）。** ascent / descent の出所も特定した：全 7 フォント共通で hhea ascent 1160 / descent -288（unitsPerEm 1000、OS/2 win も同値、typo は別値）で、Core Text も Skia も hhea を使う。
+- 留保：CanvasKit を SkFont 既定設定（FreeType ヒンティング）で測ると比例幅だけ整数ピクセルに丸まる（最大差 0.88）。ただし react-native-skia の iOS 用 libskia.a には Core Text スケーラ（`SkScalerContext_Mac`）だけが含まれ FreeType スケーラが無いため、iOS 実機の Expo では丸めは起きないはず、というのが推定の根拠。
+- 最終確定の手順（残件）：Expo リポジトリで作業ブランチ `feat/swift-measure-export` を切り、開発用画面から `advanceMeasure` と同梱フォントの typeface で 8 ケースを測って golden と同じ形式の JSON を共有シートで書き出し、`advance-golden.json` の `expected` と `source`（kind を `expo-skia` に）を差し替える。今回はブランチを作っていない（端末外で測れたため）。

@@ -54,7 +54,12 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: 周りで流れている音の大きさと音域を測るためにマイクを使います。音声は保存も送信もしません。
+        # ShazamKit note: catalog matching needs NO entitlement key. It is an
+        # App Service enabled on the App ID in the developer portal (the Expo
+        # app's com.musicage.app has it on; this app's com.musicage.app.swift
+        # needs the same switch — see SPIKE.md §6). Do not invent an
+        # entitlements file for it.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 周囲で流れている音楽を聴き取り、曲を認識するためにマイクを使います。音声は保存しません（曲の照合には ShazamKit のフィンガープリントだけを使います）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
 

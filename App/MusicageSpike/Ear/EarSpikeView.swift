@@ -5,12 +5,21 @@ import SwiftUI
 /// Spike 3: the ear on its own. Starts the microphone tap and shows the
 /// 20 ms features (RMS and three bands, already mapped to 0...1) and how many
 /// frames arrive per second (50 expected: 48 kHz / 960-sample hop).
+/// "曲を当てる" runs ShazamKit matching on the same tap and mirrors a match
+/// (title / artist) to the watch companion.
 @Observable
 final class EarSpikeModel {
     var frame: EarFrame?
     var framesPerSecond: Int?
     var listening = false
     var lastError: String?
+
+    // ShazamKit matching (the Expo app's listenForMatch, 20 s timeout as in
+    // useEarRecognition's MATCH_TIMEOUT_MS).
+    var matching = false
+    var matchedTitle: String?
+    var matchedArtist: String?
+    var matchError: String?
 
     @ObservationIgnored private let listener = EarListener()
     @ObservationIgnored private var bucketStart: Double?
@@ -35,8 +44,39 @@ final class EarSpikeModel {
     func stop() {
         listener.stop()
         listening = false
+        matching = false
         framesPerSecond = nil
         PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(state: "idle"))
+    }
+
+    func startMatch() {
+        guard listening, !matching else { return }
+        matching = true
+        matchError = nil
+        listener.startMatching(
+            timeoutMs: 20_000,
+            onMatch: { [weak self] match in
+                guard let self else { return }
+                self.matching = false
+                self.matchedTitle = match.title
+                self.matchedArtist = match.artist
+                // The watch shows the track (its lyric line stays empty:
+                // SHMediaItem carries no lyrics; the Expo app fetches them
+                // from LRCLIB by title/artist, which the spike does not).
+                PhoneWatchBridge.shared.sendNowPlaying(
+                    WatchNowPlaying(state: "matched", title: match.title, artist: match.artist)
+                )
+            },
+            onMatchError: { [weak self] code in
+                self?.matching = false
+                self?.matchError = code.rawValue
+            }
+        )
+    }
+
+    func cancelMatch() {
+        listener.cancelMatching()
+        matching = false
     }
 
     private func receive(_ frame: EarFrame) {
@@ -89,7 +129,25 @@ struct EarSpikeView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                Text("音声は端末の外に出さず、記録もしない。値は 0〜1（-72〜-12 dBFS を直線にしてから平方根）。")
+                if model.listening {
+                    Button(model.matching ? "照合中…（やめる）" : "曲を当てる") {
+                        model.matching ? model.cancelMatch() : model.startMatch()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if let title = model.matchedTitle {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("認識：\(title)").bold()
+                        if let artist = model.matchedArtist, !artist.isEmpty {
+                            Text(artist).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let matchError = model.matchError {
+                    Text("照合エラー：\(matchError)").foregroundStyle(.orange)
+                }
+
+                Text("音声は端末の外に出さず、記録もしない。値は 0〜1（-72〜-12 dBFS を直線にしてから平方根）。曲の照合では ShazamKit のフィンガープリントだけが Apple に送られる（Expo 版と同じ）。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Spacer()

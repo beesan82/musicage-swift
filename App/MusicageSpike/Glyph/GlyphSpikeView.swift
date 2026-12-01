@@ -1,6 +1,15 @@
 import MusicageCore
 import SwiftUI
 
+/// How the glyph tab presents its lines: the stage rotates the script's
+/// lines one at a time (enter, hold, exit, next), the grid lays the test
+/// lines out in rows / columns (the fps measurement scenes of SPIKE.md).
+enum StagePresentation: String, CaseIterable, Identifiable {
+    case stage = "舞台"
+    case grid = "並べる"
+    var id: String { rawValue }
+}
+
 /// Spike 1: per-glyph animation drawn with SwiftUI Canvas + TimelineView
 /// (swift-migration-study §2.2, option A), with the frame rate on screen.
 ///
@@ -11,6 +20,10 @@ import SwiftUI
 /// The beat is simulated (120 BPM, a slow sine as the low band), so the
 /// screen runs without a microphone and every run is the same scene.
 struct GlyphSpikeView: View {
+    @State private var presentation: StagePresentation = .stage
+    @State private var entrance: Entrance = .print
+    @State private var textureOn = true
+    @State private var textureDriver = PaperTextureDriver()
     @State private var mode: StageMode = .both
     @State private var fontIndex = 0
     @State private var sizePx: Double = 40
@@ -35,7 +48,7 @@ struct GlyphSpikeView: View {
     private static let ground = Color(red: 0.05, green: 0.045, blue: 0.04)
 
     private var configID: String {
-        "\(mode.rawValue)-\(fontIndex)-\(sizePx)-\(lineCount)"
+        "\(presentation.rawValue)-\(entrance.rawValue)-\(textureOn)-\(mode.rawValue)-\(fontIndex)-\(sizePx)-\(lineCount)"
     }
 
     var body: some View {
@@ -78,22 +91,61 @@ struct GlyphSpikeView: View {
         linkProbe.start()
     }
 
+    private static func entranceLabel(_ entrance: Entrance) -> String {
+        switch entrance {
+        case .print: return "print（押す）"
+        case .fade: return "fade（溶ける）"
+        case .slide: return "slide（左から）"
+        case .rise: return "rise（下から）"
+        case .drop: return "drop（上から）"
+        case .cut: return "cut（即時）"
+        }
+    }
+
     private func draw(in context: inout GraphicsContext, size: CGSize, date: Date) {
-        let key = SceneKey(size: size, mode: mode, fontIndex: fontIndex, sizePx: sizePx, lineCount: lineCount)
+        let sinceStartMs = max(0, date.timeIntervalSince(startDate) * 1000)
+        let phaseInCycle = sinceStartMs.truncatingRemainder(dividingBy: Self.cycleMs)
+
+        // Stage: one script line per cycle, leaving through the exit derived
+        // from its entrance in the cycle's last stretch. Grid: the lines
+        // re-enter every cycle, as before, with the chosen entrance.
+        let stageIndex = presentation == .stage
+            ? Int(sinceStartMs / Self.cycleMs) % StageScript.lines.count
+            : nil
+        let key = SceneKey(
+            size: size, mode: mode, fontIndex: fontIndex, sizePx: sizePx,
+            lineCount: lineCount, stageLineIndex: stageIndex
+        )
         let scene = builder.scene(for: key)
 
-        let sinceStartMs = max(0, date.timeIntervalSince(startDate) * 1000)
         let clockMs = sinceStartMs + Self.clockOffsetMs
         let period = Self.periodMs
         let lastOnset = Self.clockOffsetMs + floor(sinceStartMs / period) * period
         let nextBeat = lastOnset + period
         let low = 0.5 + 0.5 * sin(sinceStartMs / 700)
-        let elapsed = sinceStartMs.truncatingRemainder(dividingBy: Self.cycleMs)
+
+        if textureOn {
+            // The paper texture (Metal port of the Expo shader) as the
+            // stage's ground, under the glyphs — where TextureBackground
+            // sits in the Expo stage.
+            let pulse = Motion.derivePulse(timeMs: clockMs, lastOnsetAtMs: lastOnset)
+            let shader = textureDriver.shader(size: size, date: date, pulse: pulse, energy: low, low: low)
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .shader(shader))
+        }
 
         let shading = GraphicsContext.Shading.color(Self.ink)
         for g in scene.glyphs {
+            var elapsed = phaseInCycle
+            var exiting = false
+            if presentation == .stage {
+                let exitMs = Motion.exitDurationMs(entrance, glyphCount: g.count, periodMs: period)
+                if exitMs > 0, phaseInCycle >= Self.cycleMs - exitMs {
+                    exiting = true
+                    elapsed = phaseInCycle - (Self.cycleMs - exitMs)
+                }
+            }
             let input = MotionInput(
-                entrance: .print,
+                entrance: entrance,
                 hold: .pulse,
                 elapsedMs: elapsed,
                 glyphIndex: g.index,
@@ -106,7 +158,8 @@ struct GlyphSpikeView: View {
                 low: low,
                 feel: 1.0,
                 confidence: 1,
-                silent: false
+                silent: false,
+                exiting: exiting
             )
             let t = Motion.glyphTransform(input)
             if t.opacity <= 0 { continue }
@@ -129,8 +182,19 @@ struct GlyphSpikeView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Picker("見せ方", selection: $presentation) {
+                ForEach(StagePresentation.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
             Picker("組み", selection: $mode) {
                 ForEach(StageMode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("質感", selection: $textureOn) {
+                Text("paper").tag(true)
+                Text("なし").tag(false)
             }
             .pickerStyle(.segmented)
 
@@ -149,8 +213,24 @@ struct GlyphSpikeView: View {
                 }
                 .pickerStyle(.menu)
                 Spacer()
-                Stepper("行 \(lineCount)", value: $lineCount, in: 1...8)
-                    .fixedSize()
+                Picker("入り", selection: $entrance) {
+                    ForEach(Entrance.allCases, id: \.self) { e in
+                        Text(Self.entranceLabel(e)).tag(e)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                if presentation == .grid {
+                    Stepper("行 \(lineCount)", value: $lineCount, in: 1...8)
+                        .fixedSize()
+                } else {
+                    Text("舞台：台本の行が 4 秒ごとに入れ替わる")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
             }
 
             HStack {

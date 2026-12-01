@@ -1,27 +1,35 @@
 #if os(iOS)
 import AVFoundation
 import Foundation
+import ShazamKit
 
 /// The microphone side of the Expo app's ExpoMusicageEarModule.swift
 /// (commit 63e4e68) as a plain class, for the phase-1 spike.
 ///
 /// Kept from the Expo module: the graph (inputNode -> analysisMixer at 48 kHz
-/// mono -> mainMixerNode with outputVolume 0), the single tap that feeds the
-/// analyzer, the audio-session handling, interruption handling, and the
-/// threading (all state on `controlQueue`; the tap thread touches only the
-/// analyzer it captured).
+/// mono -> mainMixerNode with outputVolume 0), the single tap that feeds both
+/// the analyzer and, while a match is requested, ShazamKit (SHSession via the
+/// MatchSink in EarMatcher.swift — the same SHSession + matchStreamingBuffer
+/// approach as the Expo module; SHManagedSession would run its own recording
+/// and fight this engine for the audio session), the audio-session handling,
+/// interruption handling, and the threading (all state on `controlQueue`;
+/// the tap thread touches only the analyzer and the sink it captured).
 ///
-/// Removed: ExpoModulesCore (Module, definition(), sendEvent, Promise) in favour
-/// of callbacks; ShazamKit matching (listenForMatch / cancelMatch, SHSession,
-/// MatchSink) which is out of the spike's scope; `now()`.
+/// Removed: ExpoModulesCore (Module, definition(), sendEvent, Promise) in
+/// favour of callbacks; `now()`.
 ///
 /// Callbacks run on `callbackQueue` (main by default). As in the Expo module,
-/// no audio samples leave this class: only EarFrame values and error codes.
+/// no audio samples leave this class: only EarFrame / EarMatch values and
+/// error codes. Matching sends only the ShazamKit fingerprint to Apple,
+/// exactly as the Expo app does.
 public final class EarListener {
   public enum ErrorCode: String {
     case microphoneDenied = "microphone_denied"
     case audioSetupFailed = "audio_setup_failed"
     case interrupted
+    case matchTimeout = "match_timeout"
+    case matchFailed = "match_failed"
+    case invalidMatch = "invalid_match"
   }
 
   private let controlQueue = DispatchQueue(label: "musicage.ear.control")
@@ -38,6 +46,15 @@ public final class EarListener {
 
   private var onFrame: ((EarFrame) -> Void)?
   private var onError: ((ErrorCode) -> Void)?
+
+  // Matching state (controlQueue only, as in the Expo module).
+  private let matchSink = MatchSink()
+  private var matching = false
+  private var shazamSession: SHSession?
+  private var sessionDelegate: EarSessionDelegate?
+  private var matchTimer: DispatchWorkItem?
+  private var onMatch: ((EarMatch) -> Void)?
+  private var onMatchError: ((ErrorCode) -> Void)?
 
   public init(callbackQueue: DispatchQueue = .main) {
     self.callbackQueue = callbackQueue
@@ -73,11 +90,37 @@ public final class EarListener {
     controlQueue.async { self.stopLocked() }
   }
 
+  /// Starts matching the running tap's audio against the Shazam catalog
+  /// (the Expo module's listenForMatch). The engine must already be running
+  /// via `start`; without it the match fails with .audioSetupFailed.
+  /// A no-match miss is not an error: matching continues until a match, the
+  /// timeout, or `cancelMatching`.
+  public func startMatching(
+    timeoutMs: Double,
+    onMatch: @escaping (EarMatch) -> Void,
+    onMatchError: @escaping (ErrorCode) -> Void
+  ) {
+    controlQueue.async {
+      self.onMatch = onMatch
+      self.onMatchError = onMatchError
+      self.beginMatch(timeoutMs: timeoutMs)
+    }
+  }
+
+  public func cancelMatching() {
+    controlQueue.async { self.endMatch() }
+  }
+
   // MARK: - controlQueue only
 
   private func emit(_ code: ErrorCode) {
     guard let onError else { return }
     callbackQueue.async { onError(code) }
+  }
+
+  private func emitMatchError(_ code: ErrorCode) {
+    guard let onMatchError else { return }
+    callbackQueue.async { onMatchError(code) }
   }
 
   private func startEngine() {
@@ -122,6 +165,7 @@ public final class EarListener {
       }
       let callbackQueue = self.callbackQueue
       let onFrame = self.onFrame
+      let sink = matchSink
 
       // Assign before installing the tap so a setup failure can clean up.
       self.engine = engine
@@ -129,6 +173,9 @@ public final class EarListener {
       self.analyzer = analyzer
 
       analysisMixer.installTap(onBus: 0, bufferSize: 1024, format: monoFormat) { pcm, when in
+        if let shazam = sink.current() {
+          shazam.matchStreamingBuffer(pcm, at: when)
+        }
         guard let channels = pcm.floatChannelData else { return }
         let frameCount = Int(pcm.frameLength)
         let hostTime = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
@@ -149,6 +196,7 @@ public final class EarListener {
 
   private func stopLocked() {
     listenGeneration &+= 1
+    endMatch()
     if let observer = interruptionObserver {
       NotificationCenter.default.removeObserver(observer)
       interruptionObserver = nil
@@ -207,6 +255,99 @@ public final class EarListener {
     } catch {
       emit(.audioSetupFailed)
     }
+  }
+
+  // MARK: - Matching (controlQueue only, ported from the Expo module)
+
+  private func beginMatch(timeoutMs: Double) {
+    guard !matching else { return }
+    guard let engine, engine.isRunning else {
+      emitMatchError(.audioSetupFailed)
+      return
+    }
+
+    let shazam = SHSession()
+    let delegate = EarSessionDelegate(listener: self)
+    shazam.delegate = delegate
+    shazamSession = shazam
+    sessionDelegate = delegate
+    matching = true
+    matchSink.set(shazam)
+
+    let timer = DispatchWorkItem { [weak self] in
+      guard let self, self.matching else { return }
+      self.endMatch()
+      self.emitMatchError(.matchTimeout)
+    }
+    matchTimer = timer
+    let seconds = timeoutMs.isFinite ? max(0, timeoutMs) / 1_000 : 0
+    controlQueue.asyncAfter(deadline: .now() + seconds, execute: timer)
+  }
+
+  private func endMatch() {
+    matchTimer?.cancel()
+    matchTimer = nil
+    matching = false
+    matchSink.set(nil)
+    shazamSession?.delegate = nil
+    shazamSession = nil
+    sessionDelegate = nil
+  }
+
+  /// Called on ShazamKit's callback thread (via EarSessionDelegate). Reads
+  /// the match there, then hops to controlQueue, as in the Expo module.
+  func sessionDidFind(_ match: SHMatch, in shazam: SHSession) {
+    let sessionId = ObjectIdentifier(shazam)
+    let matchedAtNativeMs = ProcessInfo.processInfo.systemUptime * 1_000
+
+    guard let item = match.mediaItems.first else {
+      controlQueue.async { self.finishInvalidMatch(sessionId: sessionId) }
+      return
+    }
+    guard let trackId = item.shazamID, !trackId.isEmpty else {
+      controlQueue.async { self.finishInvalidMatch(sessionId: sessionId) }
+      return
+    }
+    let predicted = item.predictedCurrentMatchOffset
+    let offsetSeconds = predicted.isFinite ? predicted : item.matchOffset
+    guard offsetSeconds.isFinite, offsetSeconds >= 0 else {
+      controlQueue.async { self.finishInvalidMatch(sessionId: sessionId) }
+      return
+    }
+
+    let result = EarMatch(
+      trackId: trackId,
+      title: item.title ?? "",
+      artist: item.artist ?? "",
+      artworkURL: item.artworkURL,
+      matchedAtNativeMs: matchedAtNativeMs,
+      currentOffsetMs: offsetSeconds * 1_000
+    )
+
+    controlQueue.async {
+      guard self.matching, let current = self.shazamSession, ObjectIdentifier(current) == sessionId else { return }
+      self.endMatch()
+      guard let onMatch = self.onMatch else { return }
+      self.callbackQueue.async { onMatch(result) }
+    }
+  }
+
+  /// Called on ShazamKit's callback thread. `failed == false` is a
+  /// transient miss: keep streaming, as in the Expo module.
+  func sessionDidNotFind(in shazam: SHSession, failed: Bool) {
+    guard failed else { return }
+    let sessionId = ObjectIdentifier(shazam)
+    controlQueue.async {
+      guard self.matching, let current = self.shazamSession, ObjectIdentifier(current) == sessionId else { return }
+      self.endMatch()
+      self.emitMatchError(.matchFailed)
+    }
+  }
+
+  private func finishInvalidMatch(sessionId: ObjectIdentifier) {
+    guard matching, let current = shazamSession, ObjectIdentifier(current) == sessionId else { return }
+    endMatch()
+    emitMatchError(.invalidMatch)
   }
 }
 

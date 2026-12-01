@@ -1,20 +1,205 @@
 {
   "schemaVersion": 1,
   "source": {
-    "kind": "pending",
-    "expoCommit": null,
-    "measuredAt": null,
-    "measuredOn": null,
-    "note": "Expected values not filled in yet: the Expo test suite measures only with synthetic stand-in fonts, so no real Skia advance could be transcribed. See SPIKE.md."
+    "kind": "expo-skia-estimate",
+    "expoCommit": "63e4e68e8d88e19faec258bd849cce30501cef92",
+    "measuredAt": "2026-12-01T13:07:00Z",
+    "measuredOn": "Node v24.22.1: fontkit (hmtx) + CanvasKit cross-check — NOT on-device; see Golden/measured-expo-2026-12-01.json",
+    "note": "Expo-side values computed off-device from the bundled fonts (hmtx advances + hhea metrics), cross-checked with CanvasKit Skia and identical to the on-device Core Text measurement in all 8 cases (max diff 0). Final confirmation still needs an on-device Expo export; see SPIKE.md §7.4."
   },
   "cases": [
-    { "id": "mincho-date-brackets", "fontKey": "mincho", "weight": "regular", "fontFile": "ShipporiMincho-Regular.ttf", "sizePx": 40, "text": "（水）１１月", "expected": null },
-    { "id": "mincho-vertical-mix", "fontKey": "mincho", "weight": "regular", "fontFile": "ShipporiMincho-Regular.ttf", "sizePx": 40, "text": "ためしの「たてぐみ」ー、いち。", "expected": null },
-    { "id": "mincho-old-kana", "fontKey": "mincho-old", "weight": "regular", "fontFile": "ZenOldMincho-Regular.ttf", "sizePx": 40, "text": "かなカナ漢字ー、。", "expected": null },
-    { "id": "gothic-digits-clock", "fontKey": "gothic", "weight": "regular", "fontFile": "ZenKakuGothicNew-Regular.ttf", "sizePx": 64, "text": "09:05:07", "expected": null },
-    { "id": "gothic-bold-latin", "fontKey": "gothic", "weight": "bold", "fontFile": "ZenKakuGothicNew-Bold.ttf", "sizePx": 40, "text": "ABCxyz 0123", "expected": null },
-    { "id": "gothic-heavy-kana", "fontKey": "gothic-heavy", "weight": "regular", "fontFile": "DelaGothicOne-Regular.ttf", "sizePx": 40, "text": "てすとの　ぎょう", "expected": null },
-    { "id": "gothic-round-brackets", "fontKey": "gothic-round", "weight": "regular", "fontFile": "ZenMaruGothic-Regular.ttf", "sizePx": 28, "text": "「かぎ」『二重』【隅】（丸）", "expected": null },
-    { "id": "brush-kana", "fontKey": "brush", "weight": "regular", "fontFile": "YujiSyuku-Regular.ttf", "sizePx": 40, "text": "たて、よこ、ためし。", "expected": null }
+    {
+      "id": "mincho-date-brackets",
+      "fontKey": "mincho",
+      "weight": "regular",
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "（水）１１月",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "mincho-vertical-mix",
+      "fontKey": "mincho",
+      "weight": "regular",
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "ためしの「たてぐみ」ー、いち。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "mincho-old-kana",
+      "fontKey": "mincho-old",
+      "weight": "regular",
+      "fontFile": "ZenOldMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "かなカナ漢字ー、。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-digits-clock",
+      "fontKey": "gothic",
+      "weight": "regular",
+      "fontFile": "ZenKakuGothicNew-Regular.ttf",
+      "sizePx": 64,
+      "text": "09:05:07",
+      "expected": {
+        "advances": [
+          32.256,
+          30.4,
+          15.552,
+          32.256,
+          29.952,
+          15.552,
+          32.256,
+          26.368
+        ],
+        "ascent": -74.24,
+        "descent": 18.432
+      }
+    },
+    {
+      "id": "gothic-bold-latin",
+      "fontKey": "gothic",
+      "weight": "bold",
+      "fontFile": "ZenKakuGothicNew-Bold.ttf",
+      "sizePx": 40,
+      "text": "ABCxyz 0123",
+      "expected": {
+        "advances": [
+          26.24,
+          25.52,
+          26.88,
+          21.48,
+          20,
+          17.36,
+          11.2,
+          20.08,
+          16.36,
+          17.96,
+          19.28
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-heavy-kana",
+      "fontKey": "gothic-heavy",
+      "weight": "regular",
+      "fontFile": "DelaGothicOne-Regular.ttf",
+      "sizePx": 40,
+      "text": "てすとの　ぎょう",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-round-brackets",
+      "fontKey": "gothic-round",
+      "weight": "regular",
+      "fontFile": "ZenMaruGothic-Regular.ttf",
+      "sizePx": 28,
+      "text": "「かぎ」『二重』【隅】（丸）",
+      "expected": {
+        "advances": [
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28
+        ],
+        "ascent": -32.48,
+        "descent": 8.064
+      }
+    },
+    {
+      "id": "brush-kana",
+      "fontKey": "brush",
+      "weight": "regular",
+      "fontFile": "YujiSyuku-Regular.ttf",
+      "sizePx": 40,
+      "text": "たて、よこ、ためし。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    }
   ]
 }

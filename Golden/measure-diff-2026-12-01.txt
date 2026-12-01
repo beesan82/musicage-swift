@@ -1,0 +1,28 @@
+MUSICAGE 計測照合: Expo(Skia)推定値 vs Core Text 実機値  (2026-12-01)
+====================================================================
+Expo推定値 = measured-expo-2026-12-01.json (hmtx送り幅 + hhea metrics, Node/fontkit で算出)
+Core Text値 = measured-coretext-2026-12-01.json (iPhone iOS 27.2.1 実機)
+参考列: CanvasKit(Skia WASM) を Expo と同じ SkFont 既定設定で測った場合の最大差 (FreeType ヒンティングの影響)
+
+ケース                         最大送り幅差  ascent差  descent差 | CK既定での最大差  CK linearでの最大差
+mincho-date-brackets                0         0         0 |        0          0.0000
+mincho-vertical-mix                 0         0         0 |        0          0.0000
+mincho-old-kana                     0         0         0 |        0          0.0000
+gothic-digits-clock                 0         0         0 |   0.7440          0.0001
+gothic-bold-latin                   0         0         0 |   0.8800          0.0000
+gothic-heavy-kana                   0         0         0 |        0          0.0000
+gothic-round-brackets               0         0         0 |        0          0.0001
+brush-kana                          0         0         0 |        0          0.0000
+
+結論:
+- 8ケース全てで Expo 推定値と Core Text 実機値は完全一致 (送り幅・ascent・descent とも差 0)。
+  全角字は送り幅 = sizePx ちょうど。比例幅は gothic-digits-clock と gothic-bold-latin のみで、そこも一致。
+- ascent/descent の出所: 全7フォント共通で unitsPerEm=1000, hhea ascent=1160 / descent=-288,
+  OS/2 usWinAscent=1160 / usWinDescent=288 (hhea と同値), OS/2 typo は 880 / -120 (別値)。
+  Core Text 実機値 (40px で -46.4 / 11.52) は hhea (=win) の 1160/288 を割り出す値で、typo (35.2/4.8) ではない。
+  Skia の getMetrics も同じ hhea を返す (CanvasKit で全ケース確認)。
+- CanvasKit 既定設定 (FreeType ヒンティング有効) では比例幅だけ整数ピクセルに丸まる
+  (digits-clock 最大 0.744, bold-latin 最大 0.88)。ただし react-native-skia の iOS 用 libskia.a は
+  SkScalerContext_Mac (Core Text スケーラ) を含み FreeType スケーラのシンボルが無いため、
+  iOS 実機の Expo ではこの丸めは起きず Core Text と同じ非ヒンティング値になるはず、というのが推定の根拠。
+- 残る不確実性: Expo 実機での書き出し未実施。最終確定には Expo アプリ側の計測書き出しが要る。

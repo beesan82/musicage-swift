@@ -23,10 +23,11 @@ Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小
 | iPhone | `App/MusicageSpike/Ear/EarSpikeView.swift` | 「耳」タブの開始/停止で状態を送り、フレームを橋へ流す（間引きは橋側） |
 | Watch | `Watch/MusicageWatchApp.swift` / `Watch/WatchSession.swift` / `Watch/WatchContentView.swift` | SwiftUI の小さい画面。名板＋歌詞1行（無ければ曲名/状態）＋3バンドの縦バーと RMS バー。届いた値は平滑化して表示 |
 
-今のスパイクには ShazamKit 照合が無いので、Watch に出るのは
-「聴き取り中／待機中」の状態と、iPhone の耳が拾った音のメーターです。
-曲名・歌詞1行の表示枠は型と画面だけ先に用意してあり、
-本編で認識が入った時点で `WatchNowPlaying` を送ればそのまま出ます。
+当初は ShazamKit 照合が無く、Watch に出るのは「聴き取り中／待機中」の
+状態とメーターだけでした。2026-12-01 に照合を追加（SPIKE.md §7.2）し、
+当たると `WatchNowPlaying(state: "matched", title, artist)` が届いて
+曲名・アーティストが出ます。歌詞1行の枠はまだ空です
+（`SHMediaItem` に歌詞は無く、Expo 版は LRCLIB で引いているため）。
 
 音声そのものは送りません。Watch へ出るのは 0〜1 の特徴量4値と表示文字列だけです。
 
@@ -57,6 +58,7 @@ Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小
 ## 次の判断
 
 - 実機でメーターが腕で動くか、間引き（約8回/秒＋平滑化）で
-  「メーターらしく」見えるかを見る。
-- 良ければ次は二択：(a) 本編の認識結果（曲名・歌詞1行）を送る、
-  (b) Watch 単体の耳（マイク＋その場メーター、余力で SHManagedSession）。
+  「メーターらしく」見えるかを見る（2026-12-01 に確認済み）。
+- 二択の (a) 本編の認識結果を送る、は実施済み（曲名・アーティストのみ、
+  歌詞1行は未）。残るは (b) Watch 単体の耳（マイク＋その場メーター、
+  余力で SHManagedSession）。

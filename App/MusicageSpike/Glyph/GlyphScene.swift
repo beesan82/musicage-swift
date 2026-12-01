@@ -22,6 +22,23 @@ enum SpikeLines {
     static let emphasizedIndexes: Set<Int> = [2, 3]
 }
 
+/// The stage's script: invented lines (no real song text, by product rule)
+/// that the stage presentation shows one at a time, each entering with the
+/// chosen entrance and leaving with the exit derived from it, like the
+/// Expo stage's line rotation (LyricStage + lineScheduler) in miniature.
+enum StageScript {
+    static let lines = [
+        "あさひの　まち　ひかりの　うた",
+        "かぜが　わたる　ほしの　みち",
+        "よるの　しずく　つきの　ふね",
+        "はるの　こえ　とおく　ひびく",
+        "ゆきの　あしあと　しろい　あさ",
+        "うみの　そこ　ひかる　いし",
+        "もりの　おく　かくれた　へや",
+        "そらの　はて　とぶ　とり",
+    ]
+}
+
 enum StageMode: String, CaseIterable, Identifiable {
     case horizontal = "横"
     case vertical = "縦"
@@ -35,6 +52,10 @@ struct SceneKey: Equatable {
     var fontIndex: Int
     var sizePx: Double
     var lineCount: Int
+    /// Stage presentation: the index into StageScript.lines of the line on
+    /// stage (nil = the grid presentation, which lays the test lines out in
+    /// rows / columns as before).
+    var stageLineIndex: Int? = nil
 }
 
 /// One glyph ready to draw: outline cached once, placement from SpikeLayout.
@@ -82,6 +103,18 @@ final class GlyphSceneBuilder {
 
         let full = SpikeRect(x: 0, y: 0, width: Double(key.size.width), height: Double(key.size.height))
         var areas: [(SpikeRect, LineOrientation)] = []
+        if let stageIndex = key.stageLineIndex {
+            // One line, centred on the whole stage. In "both" mode the
+            // orientation alternates with the line, as a song's lines do.
+            let orientation: LineOrientation
+            switch key.mode {
+            case .horizontal: orientation = .horizontal
+            case .vertical: orientation = .vertical
+            case .both: orientation = stageIndex % 2 == 0 ? .horizontal : .vertical
+            }
+            areas.append((full, orientation))
+            return buildAreas(areas, stageLineIndex: stageIndex, glyphMeasure: glyphMeasure, ctFont: ctFont, key: key, bundled: bundled)
+        }
         switch key.mode {
         case .horizontal:
             for r in rows(in: full, count: key.lineCount) { areas.append((r, LineOrientation.horizontal)) }
@@ -94,13 +127,26 @@ final class GlyphSceneBuilder {
             for c in columns(in: bottom, count: key.lineCount) { areas.append((c, LineOrientation.vertical)) }
         }
 
+        return buildAreas(areas, stageLineIndex: nil, glyphMeasure: glyphMeasure, ctFont: ctFont, key: key, bundled: bundled)
+    }
+
+    private func buildAreas(
+        _ areas: [(SpikeRect, LineOrientation)],
+        stageLineIndex: Int?,
+        glyphMeasure: GlyphMeasure,
+        ctFont: CTFont,
+        key: SceneKey,
+        bundled: CTFontDescriptor?
+    ) -> GlyphScene {
         var paths: [Unicode.Scalar: Path] = [:]
         var glyphs: [DrawGlyph] = []
         var horizontalLine = 0
         var verticalLine = 0
         for (area, orientation) in areas {
             let text: String
-            if orientation == .horizontal {
+            if let stageLineIndex {
+                text = StageScript.lines[stageLineIndex % StageScript.lines.count]
+            } else if orientation == .horizontal {
                 text = SpikeLines.horizontal[horizontalLine % SpikeLines.horizontal.count]
                 horizontalLine += 1
             } else {

@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "expo-skia-estimate",
+    "expoCommit": "63e4e68e8d88e19faec258bd849cce30501cef92",
+    "measuredAt": "2026-12-01T13:07:00Z",
+    "measuredOn": "Node v24.22.1 (Linux VM): fontkit 2.0.4 (hmtx) + CanvasKit (canvaskit-wasm 0.41.0, Expo repo node_modules) cross-check",
+    "note": "NOT measured on-device in the Expo app. Values are the hmtx advances scaled by sizePx/unitsPerEm and hhea ascent/descent (Skia sign), i.e. the unhinted advances Skia returns. Cross-checks: (1) CanvasKit Skia with setLinearMetrics(true)/hinting=None reproduced every value within 0.00013 (float32 error); (2) the same values match the on-device Core Text measurement (measured-coretext-2026-12-01.json) exactly (max diff 0) in all 8 cases; (3) react-native-skia iOS libskia.a contains SkScalerContext_Mac (Core Text scaler) and no FreeType scaler symbols, so on iOS Expo/Skia advances come from Core Text and are unhinted. Caveat: CanvasKit with SkFont DEFAULT settings (FreeType hinting, as in a plain Skia.Font(typeface,size)) rounds proportional advances to whole pixels (max diff vs Core Text 0.88 in gothic-bold-latin); that default-mode result would only apply to Expo if its iOS scaler were FreeType, which the binary evidence contradicts. On-device Expo export is still the only way to remove this last uncertainty."
+  },
+  "cases": [
+    {
+      "id": "mincho-date-brackets",
+      "fontKey": "mincho",
+      "weight": "regular",
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "（水）１１月",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "mincho-vertical-mix",
+      "fontKey": "mincho",
+      "weight": "regular",
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "ためしの「たてぐみ」ー、いち。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "mincho-old-kana",
+      "fontKey": "mincho-old",
+      "weight": "regular",
+      "fontFile": "ZenOldMincho-Regular.ttf",
+      "sizePx": 40,
+      "text": "かなカナ漢字ー、。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-digits-clock",
+      "fontKey": "gothic",
+      "weight": "regular",
+      "fontFile": "ZenKakuGothicNew-Regular.ttf",
+      "sizePx": 64,
+      "text": "09:05:07",
+      "expected": {
+        "advances": [
+          32.256,
+          30.4,
+          15.552,
+          32.256,
+          29.952,
+          15.552,
+          32.256,
+          26.368
+        ],
+        "ascent": -74.24,
+        "descent": 18.432
+      }
+    },
+    {
+      "id": "gothic-bold-latin",
+      "fontKey": "gothic",
+      "weight": "bold",
+      "fontFile": "ZenKakuGothicNew-Bold.ttf",
+      "sizePx": 40,
+      "text": "ABCxyz 0123",
+      "expected": {
+        "advances": [
+          26.24,
+          25.52,
+          26.88,
+          21.48,
+          20,
+          17.36,
+          11.2,
+          20.08,
+          16.36,
+          17.96,
+          19.28
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-heavy-kana",
+      "fontKey": "gothic-heavy",
+      "weight": "regular",
+      "fontFile": "DelaGothicOne-Regular.ttf",
+      "sizePx": 40,
+      "text": "てすとの　ぎょう",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    },
+    {
+      "id": "gothic-round-brackets",
+      "fontKey": "gothic-round",
+      "weight": "regular",
+      "fontFile": "ZenMaruGothic-Regular.ttf",
+      "sizePx": 28,
+      "text": "「かぎ」『二重』【隅】（丸）",
+      "expected": {
+        "advances": [
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28
+        ],
+        "ascent": -32.48,
+        "descent": 8.064
+      }
+    },
+    {
+      "id": "brush-kana",
+      "fontKey": "brush",
+      "weight": "regular",
+      "fontFile": "YujiSyuku-Regular.ttf",
+      "sizePx": 40,
+      "text": "たて、よこ、ためし。",
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      }
+    }
+  ]
+}
