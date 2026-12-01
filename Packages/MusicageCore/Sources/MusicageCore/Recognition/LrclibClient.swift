@@ -272,9 +272,13 @@ in: base, range: NSRange(base.startIndex..., in: base), withTemplate: ""
 /// What a record is worth to the stage: synced lines first, then text,
 /// then an instrumental mark.
 private func lyricsRank(_ record: LrclibLyricsRecord) -> Int {
-if !record.instrumental, (record.syncedLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines) != "" { return 3}
-if !record.instrumental, (record.plainLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines) != "" { return 2}
-if record.instrumental { return 1}
+func hasText(_ value: String?) -> Bool {
+guard let value else { return false }
+return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+if !record.instrumental && hasText(record.syncedLyrics) { return 3 }
+if !record.instrumental && hasText(record.plainLyrics) { return 2 }
+if record.instrumental { return 1 }
 return 0
 }
 
