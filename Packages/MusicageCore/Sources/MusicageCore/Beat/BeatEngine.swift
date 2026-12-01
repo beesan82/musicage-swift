@@ -154,7 +154,7 @@ public final class BeatEngine {
         for k in 0..<Self.beatsPerBar where k != slot {
             if barHistogram[k] > other { other = barHistogram[k] }
         }
-        return clamp01((top - other) / top)
+        return Self.clamp01((top - other) / top)
     }
 
     private func realignBars(_ slot: Int?) {
