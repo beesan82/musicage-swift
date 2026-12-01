@@ -30,24 +30,29 @@ Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小
 
 音声そのものは送りません。Watch へ出るのは 0〜1 の特徴量4値と表示文字列だけです。
 
-## 未検証（重要）
+## 検証状況
 
-- **コンパイル未確認。** この環境に Xcode / Swift が無いため、他のスパイクと
-  同じく初回クラウドビルドで初めて確かめます。特に XcodeGen の watch
-  ターゲット生成、スキームへの組み込み、署名まわりは実ビルド待ちです。
-- Watch が無い／ペアリングしていない iPhone では橋は無言で何もしない設計で、
-  iPhone 単体のスパイクの挙動は従来どおりのはずです（これも実機確認待ち）。
+- **コンパイル確認済み（2026-12-01）。** Codemagic 初回ビルド（build 1、
+  コミット `fb8026a`、所要5分）が全ステップ成功：XcodeGen のプロジェクト
+  生成、署名付き IPA ビルド、Watch ターゲットを含む署名、App Store Connect
+  へのアップロード（UPLOAD SUCCEEDED）まで通過。TestFlight への表示は
+  Apple 側の処理待ち。
+- **Watch 実機確認済み（2026-12-01）**：TestFlight から iPhone へ入れ、
+  Watch アプリも導入。iPhone の「耳」タブを開始すると、Watch の
+  3 バンド＋RMS バーが音に合わせて動くことを本人が確認した。
+- 既知の癖：Watch の表示は iPhone から最後に届いた状態が残る。iPhone 側で
+  耳を動かしていないと「聴き取り中」のまま固まって見える（Watch は表示専用で、
+  耳は iPhone 側という分担どおり）。状態に鮮度を持たせるかは今後の判断。
+- Watch が無い／ペアリングしていない iPhone では橋は無言で何もしない設計。
 
-## 佐事の手作業（初回ビルドの前に追加で要るもの）
+## 登録まわりの実施状況（2026-12-01 完了）
 
-SPIKE.md の手作業に加えて、Watch 用に次が要ります。
-
-1. Apple Developer で App ID を作る：`com.musicage.app.swift.watchkitapp`
-2. その ID の App Store プロファイルを作り、Codemagic の
-   Code signing identities で Fetch する（`xcode-project use-profiles` が
-   iPhone 側と Watch 側の両方に当てる想定。当たらなければ yaml 側の調整が要る）
-3. TestFlight で iPhone に入れた後、Watch へのインストールは
-   iPhone の Watch アプリ／TestFlight のアプリ詳細から行う
+- Apple Developer：App ID `com.musicage.app.swift` と `com.musicage.app.swift.watchkitapp` を登録済み（Capabilities なし）。その前に最新の Program License Agreement への同意が必要で、本人がブラウザで同意した。
+- App Store Connect：レコード「MUSICAGE Swift」（SKU musicage-swift、日本語、フルアクセス）作成済み。数値 Apple ID **6841056008** は `codemagic.yaml` の `APP_STORE_APPLE_ID` に反映し GitHub へ送信済み（コミット `fb8026a`）。
+- プロファイル：Apple Developer で「MUSICAGE Swift App Store」「MUSICAGE Swift Watch App Store」（配布証明書 pocketagent-dist、2027-10-18 まで）を作成し、Codemagic の codemagic.yaml settings へ Fetch 済み（参照名 `musicage-swift-appstore` / `musicage-swift-watch-appstore`）。`xcode-project use-profiles` が iPhone 側と Watch 側の両方に当てるかは初回ビルドで確認。
+- Codemagic：アプリ `musicage-swift`（app id 6b0d9ede5cda5e814e23f4e1）を追加済み。ワークフロー `ios-testflight` 検出済み。連携「Pocket Agent ASC」はチーム単位で有効。
+- Codemagic の無料ビルド分は 2026-12-01 日中に回復（朝の時点では 501/500 で残量0だった）。初回ビルドは同日 21:30 開始・5分で成功し、App Store Connect へアップロード済み。
+- TestFlight で iPhone に入れた後、Watch へのインストールは iPhone の Watch アプリ／TestFlight のアプリ詳細から行う。
 
 ## 次の判断
 

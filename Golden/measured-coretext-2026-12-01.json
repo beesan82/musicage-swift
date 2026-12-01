@@ -1,0 +1,204 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "fontKey": "mincho",
+      "id": "mincho-date-brackets",
+      "sizePx": 40,
+      "text": "（水）１１月",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "ShipporiMincho-Regular.ttf",
+      "fontKey": "mincho",
+      "id": "mincho-vertical-mix",
+      "sizePx": 40,
+      "text": "ためしの「たてぐみ」ー、いち。",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "ZenOldMincho-Regular.ttf",
+      "fontKey": "mincho-old",
+      "id": "mincho-old-kana",
+      "sizePx": 40,
+      "text": "かなカナ漢字ー、。",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          32.256,
+          30.4,
+          15.552,
+          32.256,
+          29.952,
+          15.552,
+          32.256,
+          26.368
+        ],
+        "ascent": -74.24,
+        "descent": 18.432
+      },
+      "fontFile": "ZenKakuGothicNew-Regular.ttf",
+      "fontKey": "gothic",
+      "id": "gothic-digits-clock",
+      "sizePx": 64,
+      "text": "09:05:07",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          26.24,
+          25.52,
+          26.88,
+          21.48,
+          20,
+          17.36,
+          11.2,
+          20.08,
+          16.36,
+          17.96,
+          19.28
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "ZenKakuGothicNew-Bold.ttf",
+      "fontKey": "gothic",
+      "id": "gothic-bold-latin",
+      "sizePx": 40,
+      "text": "ABCxyz 0123",
+      "weight": "bold"
+    },
+    {
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "DelaGothicOne-Regular.ttf",
+      "fontKey": "gothic-heavy",
+      "id": "gothic-heavy-kana",
+      "sizePx": 40,
+      "text": "てすとの　ぎょう",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28,
+          28
+        ],
+        "ascent": -32.480000000000004,
+        "descent": 8.064
+      },
+      "fontFile": "ZenMaruGothic-Regular.ttf",
+      "fontKey": "gothic-round",
+      "id": "gothic-round-brackets",
+      "sizePx": 28,
+      "text": "「かぎ」『二重』【隅】（丸）",
+      "weight": "regular"
+    },
+    {
+      "expected": {
+        "advances": [
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40,
+          40
+        ],
+        "ascent": -46.4,
+        "descent": 11.52
+      },
+      "fontFile": "YujiSyuku-Regular.ttf",
+      "fontKey": "brush",
+      "id": "brush-kana",
+      "sizePx": 40,
+      "text": "たて、よこ、ためし。",
+      "weight": "regular"
+    }
+  ],
+  "schemaVersion": 1,
+  "source": {
+    "kind": "coretext",
+    "measuredAt": "2026-12-01T12:56:48Z",
+    "measuredOn": "iPhone iOS 27.2.1",
+    "note": "MUSICAGE Swift spike, CoreTextMeasure"
+  }
+}
