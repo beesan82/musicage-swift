@@ -12,6 +12,7 @@ enum StageSourceKind: Equatable {
     case unsynced(UnsyncedKind)
 }
 
+@MainActor
 func stageSourceKind(model: StageModel) -> StageSourceKind {
     let result = model.recognition.result
     if let schedule = model.schedule, schedule.index >= 0,
@@ -40,6 +41,7 @@ func isPrintablePlain(_ text: String) -> Bool {
 /// (with the previous line's exit), the idle clock, the band meter and the
 /// caption row. Scene state (built glyph layouts, the exiting line, the
 /// drop's bookkeeping) lives here, rebuilt only when the schedule changes.
+@MainActor
 final class StageRenderer {
     private let builder = StageSceneBuilder()
     private let textureDriver = TextureDriver()
