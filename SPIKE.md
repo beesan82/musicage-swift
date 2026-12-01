@@ -10,7 +10,7 @@
 | (d) 質感シェーダ 1 種を Metal に移す | 当初は対象外。後に `paper` を移植（下記 §7.3） | 移植済み・コンパイル未検証（2026-12-01） |
 | (e) 7 書体の計測値を Expo 版と突き合わせる | 「計測」タブと `Golden/advance-golden.json` | Core Text 側は実機計測済み（2026-12-01）。Expo 側は端末外で算出した推定値を投入し、**8 ケース全てで差 0**（下記 §7.4）。残るは Expo 実機での書き出しによる最終確定のみ |
 
-**コンパイル確認済み。** 2026-12-01 に Codemagic 初回ビルド（build 1）が成功し、TestFlight 経由で実機に入っている。
+**コンパイル確認済み。** 2026-12-01 に Codemagic 初回ビルド（build 1）が成功し、TestFlight 経由で実機に入っている。同日夜、完成度上げ4項目（ステージ化／ShazamKit 照合／paper シェーダ／計測突き合わせ）を実装し、ビルド3（アプリのビルド番号2、コミット `1288aac`）が成功して App Store Connect へアップロード済み。ビルド2は Metal Toolchain 不在で失敗し、`codemagic.yaml` に `xcodebuild -downloadComponent MetalToolchain` のステップを追加して解消した。App ID の ShazamKit App Service も有効化済み。
 
 ## 1. 字形アニメーションと fps
 
