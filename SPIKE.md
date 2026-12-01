@@ -223,3 +223,10 @@
 1. Codemagic ビルド（`swift test` の結果含む）。
 2. 実機：舞台の行送りが拍に乗るか、paper 以外の質感の粒度、認識の継続動作（曲終わり→再認識）、Watch に現在の行が出るか、設定の永続化。
 3. G1 判定（Swift 版を本線にするか）は佐事の判断待ち。
+
+### 8.6 ビルド3（製品化ビルド）成功（2026-12-02）
+
+- Codemagic ビルド #9（コミット ec3b92a）が成功し、アプリのビルド番号 3 として App Store Connect へアップロード済み（IPA 19.04 MB）。内部グループ「内部」の自動配信で TestFlight に届く。
+- パッケージ単体テストは 128 件すべて合格（MusicageCore 119 / MusicageTypeset 4 / MusicageEar 5）。
+- #4〜#8 の失敗と修正：LrclibClient の三項演算子・`return .ケース` の空白落ち（16件→修正）、lyricsRank 条件の書き換え、BeatEngine の static 呼び出し修飾、StageModel の文字列補間、normalizeName の括弧正規表現の移植漏れ（Expo 原典どおりに修正）、StageRenderer の @MainActor 化。
+- 残るは §8.5 の実機確認と G1 判定。
