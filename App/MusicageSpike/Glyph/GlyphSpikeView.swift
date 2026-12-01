@@ -10,7 +10,7 @@ enum StagePresentation: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Spike 1: per-glyph animation drawn with SwiftUI Canvas + TimelineView
+/// Per-glyph animation drawn with SwiftUI Canvas + TimelineView
 /// (swift-migration-study §2.2, option A), with the frame rate on screen.
 ///
 /// Every frame, for every glyph, Motion.glyphTransform (ported from motion.ts)
@@ -19,7 +19,9 @@ enum StagePresentation: String, CaseIterable, Identifiable {
 ///
 /// The beat is simulated (120 BPM, a slow sine as the low band), so the
 /// screen runs without a microphone and every run is the same scene.
-struct GlyphSpikeView: View {
+/// The glyph lab: a development surface for rehearsing entrances and
+/// holds against the stage script, kept reachable from the measure tab.
+struct GlyphLabView: View {
     @State private var presentation: StagePresentation = .stage
     @State private var entrance: Entrance = .print
     @State private var textureOn = true
@@ -99,6 +101,9 @@ struct GlyphSpikeView: View {
         case .rise: return "rise（下から）"
         case .drop: return "drop（上から）"
         case .cut: return "cut（即時）"
+        case .scatter: return "scatter（散る）"
+        case .trace: return "trace（なぞる）"
+        case .gather: return "gather（集まる）"
         }
     }
 

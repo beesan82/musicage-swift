@@ -2,7 +2,7 @@
 
 MUSICAGE を Swift で作り直した場合を確かめるためのリポジトリです。**正は Expo 版（`musicage`）**で、こちらは実機で比べて残す方を決めるための並行構築です。仕様の正本も Expo 版の設計書で、このリポジトリは設計書を持ちません。
 
-今の中身はフェーズ 1 のスパイク（難所だけを実機で試す試作）です。完成品ではありません。測ることと合否の物差しは [SPIKE.md](SPIKE.md) に書いてあります。経緯と計画は検討書 `musicage-review/swift-migration-study.md` を参照してください。
+フェーズ 1 のスパイク（難所だけを実機で試す試作）として始まり、2026-12-01 に製品形へ引き上げました：舞台（同期歌詞＋拍連動の演出）・耳（ShazamKit の継続認識＋LRCLIB）・設定・計測（開発用）の 4 タブと Watch コンパニオンで、Expo 版フェーズ 2 相当の機能を持ちます。スパイクの記録と製品化の内容は [SPIKE.md](SPIKE.md)（§8 が製品化）、Watch は [WATCH.md](WATCH.md) にあります。経緯と計画は検討書 `musicage-review/swift-migration-study.md` を参照してください。
 
 ## 写した元
 
@@ -10,8 +10,13 @@ MUSICAGE を Swift で作り直した場合を確かめるためのリポジト�
 | --- | --- | --- |
 | 耳の DSP（`EarAnalyzer.swift`） | Expo 版 `modules/expo-musicage-ear/ios/EarAnalyzer.swift` | 63e4e68 |
 | 耳のマイク部分（`EarListener.swift`） | 同 `ExpoMusicageEarModule.swift` から ExpoModulesCore と ShazamKit を外したもの | 63e4e68 |
-| 動きの式の一部（`Motion.swift`） | 同 `src/typesetting/motion.ts`（`print`・`fade`・`pulse` だけ） | 63e4e68 |
+| 動きの式（`Motion.swift`、製品化で全量） | 同 `src/typesetting/motion.ts`（入り 9 種・滞留 5 種・拍頭アンカー） | 63e4e68 |
 | 縦組みの置き方（`SpikeLayout.swift`） | 同 `src/typesetting/layout.ts`（`verticalOrigin` と回転・寄せの字の集合） | 63e4e68 |
+| 拍エンジンとサージ（`MusicageCore/Beat/`） | 同 `src/beat/`（beatEngine / energyProfile） | 63e4e68 |
+| 演出の規則（`MusicageCore/Direction/`） | 同 `src/direction/` と `src/typesetting/` の色まわり | 63e4e68 |
+| 認識と同期歌詞（`MusicageCore/Recognition/`・`Sync/`） | 同 `src/recognition/`・`src/sync/` | 63e4e68 |
+| 質感 4 種（`TextureShaders.metal`） | 同 `src/textures/`（paper / grain / void / scan） | 63e4e68 |
+| 設定（`MusicageCore/Settings/`） | 同 `src/settings/settingsStore.ts`（形式互換＋表示設定を追加） | 63e4e68 |
 | 同梱フォント 7 ファイル（`Fonts/`） | 同 `assets/fonts/`（OFL、`LICENSES.md` ごと） | 63e4e68 |
 
 フォントの `.ttf` はこのリポジトリでは追跡しません（バイナリで大きく、送信経路に載らないため）。クローン後に `sh tools/fetch_fonts.sh` を1回流すと、Expo 版リポジトリから同一ファイル（バイト単位で一致を確認済み）を取得して `Fonts/` に置きます。Codemagic ではビルド手順の最初に自動で取得します。

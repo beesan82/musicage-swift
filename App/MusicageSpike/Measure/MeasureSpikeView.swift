@@ -5,9 +5,10 @@ import OSLog
 import SwiftUI
 import UIKit
 
-/// Spike 2: measures every case of Golden/advance-golden.json with Core Text,
-/// shows the advances next to the expected (Expo / Skia) values when there
-/// are any, and exports the measurement in the same JSON shape.
+/// Development surface: measures every case of Golden/advance-golden.json
+/// with Core Text, shows the advances next to the expected (Expo / Skia)
+/// values when there are any, and exports the measurement in the same
+/// JSON shape. Also the doorway to the glyph lab.
 struct MeasureSpikeView: View {
     @State private var rows: [MeasureRow] = []
     @State private var loadError: String?
@@ -18,6 +19,9 @@ struct MeasureSpikeView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("開発用") {
+                    NavigationLink("字形ラボ") { GlyphLabView() }
+                }
                 if let loadError {
                     Text(loadError).foregroundStyle(.red)
                 }
@@ -85,7 +89,7 @@ struct MeasureSpikeView: View {
                 expoCommit: nil,
                 measuredAt: ISO8601DateFormatter().string(from: Date()),
                 measuredOn: "\(device.model) \(device.systemName) \(device.systemVersion)",
-                note: "MUSICAGE Swift spike, CoreTextMeasure"
+                note: "MUSICAGE Swift, CoreTextMeasure"
             ),
             cases: measuredCases
         )

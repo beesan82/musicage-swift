@@ -1,0 +1,82 @@
+import CoreGraphics
+import CoreText
+import MusicageCore
+import MusicageTypeset
+import SwiftUI
+
+/// Builds the stage's drawable glyphs: Core Text outlines (cached per font
+/// file / scalar / size) placed by MusicageCore's StageLayout. Used for
+/// lyric lines and for the idle clock; the nameplate and the plain lyric
+/// sheet are SwiftUI text instead.
+final class StageSceneBuilder {
+    private var measures: [String: CoreTextMeasure] = [:]
+    private var paths: [String: Path] = [:]
+    private(set) var usedFallbackFont = false
+
+    func fontFile(_ fontKey: FontKey, _ weight: FontWeight) -> String {
+        SpikeFont.file(fontKey: fontKey.rawValue, weight: weight.rawValue)
+    }
+
+    private func measure(file: String) -> CoreTextMeasure {
+        if let cached = measures[file] { return cached }
+        let descriptor = SpikeFontLoader.descriptor(forFile: file) ?? SpikeFontLoader.fallbackDescriptor()
+        if SpikeFontLoader.descriptor(forFile: file) == nil { usedFallbackFont = true }
+        let created = CoreTextMeasure(descriptor: descriptor)
+        measures[file] = created
+        return created
+    }
+
+    func glyphMeasure(file: String) -> GlyphMeasure {
+        measure(file: file).glyphMeasure()
+    }
+
+    func metrics(file: String, scalar: Unicode.Scalar, sizePx: Double) -> GlyphMetrics {
+        glyphMeasure(file: file)(scalar, sizePx)
+    }
+
+    /// The outline of one glyph at one size, cached.
+    func path(file: String, scalar: Unicode.Scalar, sizePx: Double) -> Path {
+        let key = "\(file)|\(scalar.value)|\(sizePx)"
+        if let cached = paths[key] { return cached }
+        var measure = measure(file: file)
+        let ctFont = measure.font(size: sizePx)
+        let glyph = CoreTextMeasure.measure(scalar, font: ctFont).glyph
+        let path = GlyphOutline.path(for: glyph, font: ctFont).map { Path($0) } ?? Path()
+        paths[key] = path
+        return path
+    }
+
+    /// DrawGlyphs for an already laid-out line.
+    func drawGlyphs(layout: StageLayout.LineLayout, file: String) -> [DrawGlyph] {
+        layout.glyphs.map { g in
+            DrawGlyph(
+                path: path(file: file, scalar: g.scalar, sizePx: g.sizePx),
+                x: g.x,
+                y: g.y,
+                rotateDeg: g.rotateDeg,
+                pivot: CGPoint(x: g.metrics.advance / 2, y: (g.metrics.ascent + g.metrics.descent) / 2),
+                index: g.index,
+                count: layout.glyphs.count,
+                emphasized: layout.emphasized.contains(g.index)
+            )
+        }
+    }
+
+    /// Lays one lyric line out in the print area and builds its glyphs.
+    func lineScene(
+        text: String,
+        direction: LineDirection,
+        viewportWidth: Double,
+        area: PrintArea
+    ) -> (glyphs: [DrawGlyph], bounds: SpikeRect, sizePx: Double) {
+        let file = fontFile(direction.font, direction.weight)
+        let layout = StageLayout.layoutLine(
+            text: text,
+            direction: direction,
+            viewportWidth: viewportWidth,
+            measure: glyphMeasure(file: file),
+            area: area
+        )
+        return (drawGlyphs(layout: layout, file: file), layout.bounds, layout.sizePx)
+    }
+}

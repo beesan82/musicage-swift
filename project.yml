@@ -50,7 +50,7 @@ targets:
         # codemagic.yaml ios_signing.bundle_identifier; a future watch target derives from it.
         PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: MUSICAGE Swift
+        INFOPLIST_KEY_CFBundleDisplayName: MUSICAGE
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

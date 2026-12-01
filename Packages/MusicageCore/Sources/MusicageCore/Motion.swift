@@ -1,14 +1,10 @@
 import Foundation
 
-// Subset port of src/typesetting/motion.ts (Expo repo, commit 63e4e68):
-// the `cut` / `fade` / `print` / `drop` / `rise` / `slide` entrances, the
-// exits derived from them, and the `still` / `pulse` holds. Names and
-// constants are kept identical to the TypeScript so the full port can grow
-// from this file.
-// Not ported yet: scatter, trace, gather, the other holds (shake, breathe,
-// drift), reduced motion and beat anticipation anchoring (the drop / rise
-// spring is ported without its anticipationMs re-parameterisation, which
-// only matters when an entrance is anchored to a beat head).
+// Full port of src/typesetting/motion.ts (Expo repo, commit 63e4e68): all
+// nine entrances, the exits derived from them, all five holds, the beat's
+// continuous pulse / phase derivation, the beat-head anticipation anchoring
+// of drop / rise, and the recognition drop's beat-head landing. Names and
+// constants are identical to the TypeScript.
 
 public struct GlyphTransform: Equatable, Sendable {
     public var dx: Double
@@ -30,20 +26,22 @@ public struct GlyphTransform: Equatable, Sendable {
 
 public enum Entrance: String, CaseIterable, Sendable {
     case cut
-    case fade
-    case print
     case drop
     case rise
+    case scatter
+    case trace
+    case fade
+    case print
+    case gather
     case slide
 }
 
 /// The exit is derived deterministically from how the line entered
-/// (exitForEntrance in motion.ts): a line that dropped in falls away, one
-/// that rose leaves upward, a printed line is erased from the tail like
-/// trace, and one that slid in slides on out to the right.
+/// (exitForEntrance in motion.ts).
 public enum ExitKind: String, CaseIterable, Sendable {
     case fall
     case rise
+    case scatter
     case trace
     case fade
     case cut
@@ -53,6 +51,9 @@ public enum ExitKind: String, CaseIterable, Sendable {
 public enum Hold: String, CaseIterable, Sendable {
     case still
     case pulse
+    case drift
+    case shake
+    case breathe
 }
 
 public struct MotionInput: Sendable {
@@ -74,14 +75,19 @@ public struct MotionInput: Sendable {
     public var low: Double
     /// TEMPO_FEEL_FACTOR of the song.
     public var feel: Double
+    public var bar: Int
     public var confidence: Double
+    public var reducedMotion: Bool
     public var silent: Bool
-    /// Deterministic per-line seed (scatter/gather directions in the full
-    /// port; carried for parity with the TypeScript input).
+    /// Deterministic per-line seed (line index + 1 on the stage).
     public var seed: Double
-    /// True while this glyph's line is leaving: `elapsedMs` is then the time
-    /// since the exit began and the transform is the exit derived from
-    /// `entrance`.
+    /// Extra breathe phase for this glyph (the idle grid wave); 0 for line glyphs.
+    public var phaseOffset: Double
+    /// How long before its landing the entrance was confirmed (landsAtMs
+    /// minus startedAtMs); 0 when the entrance is not anchored to a beat
+    /// head. With a positive value, `elapsedMs` is measured from the landing.
+    public var anticipationMs: Double
+    /// True while this glyph's line is leaving.
     public var exiting: Bool
 
     public init(
@@ -97,9 +103,13 @@ public struct MotionInput: Sendable {
         periodMs: Double = 0,
         low: Double = 0,
         feel: Double = 1,
+        bar: Int = 0,
         confidence: Double = 1,
+        reducedMotion: Bool = false,
         silent: Bool = false,
         seed: Double = 0,
+        phaseOffset: Double = 0,
+        anticipationMs: Double = 0,
         exiting: Bool = false
     ) {
         self.entrance = entrance
@@ -114,9 +124,13 @@ public struct MotionInput: Sendable {
         self.periodMs = periodMs
         self.low = low
         self.feel = feel
+        self.bar = bar
         self.confidence = confidence
+        self.reducedMotion = reducedMotion
         self.silent = silent
         self.seed = seed
+        self.phaseOffset = phaseOffset
+        self.anticipationMs = anticipationMs
         self.exiting = exiting
     }
 }
@@ -129,26 +143,40 @@ public enum Motion {
     public static func entranceDurationMsBase(_ entrance: Entrance) -> Double {
         switch entrance {
         case .cut: return 0
-        case .fade: return 300
-        case .print: return 160
         case .drop: return 420
         case .rise: return 420
+        case .scatter: return 600
+        case .trace: return 500
+        case .fade: return 300
+        case .print: return 160
+        case .gather: return 700
         case .slide: return 360
         }
     }
 
+    static let scatterStaggerMs: Double = 40
+    static let traceStaggerMs: Double = 60
+    static let traceRampMs: Double = 120
     static let printStaggerMs: Double = 70
     static let printSpreadMaxMs: Double = 900
     static let printPress: Double = 0.12
+    static let gatherDistance: Double = 90
     static let slideStaggerMs: Double = 30
     static let slideSpreadMaxMs: Double = 600
     static let slideDistance: Double = 56
     static let slideExitDistance: Double = 48
+    static let scatterWideGlyphCount = 8
     static let exitTraceStaggerMs: Double = 45
     static let exitTraceRampMs: Double = 110
     static let pulseDecayMs: Double = 120
     static let anticipationStart: Double = 0.85
     static let anticipationDepth: Double = 0.02
+    /// The spring's argument at which it first reaches 1.
+    static let landingSpringU = Double.pi / 18
+    /// How far the glyph crouches at the middle of the anticipation window.
+    static let landingCrouch: Double = 0.08
+    /// The longest the recognition drop waits for a beat head.
+    public static let dropMaxWaitMs: Double = 1_000
 
     static func cappedStagger(step: Double, spreadMax: Double, glyphIndex: Int, glyphCount: Int) -> Double {
         let last = glyphCount > 1 ? Double(glyphCount - 1) : 1
@@ -156,13 +184,26 @@ public enum Motion {
         return each * Double(glyphIndex)
     }
 
-    static func staggerMs(_ entrance: Entrance, glyphIndex: Int, glyphCount: Int) -> Double {
+    /// How long glyph `glyphIndex` waits before its entrance starts. Scatter
+    /// rides the beat grid when there is one (sixteenth-note delays spread
+    /// over one beat, two for wide lines).
+    static func staggerMs(_ entrance: Entrance, glyphIndex: Int, glyphCount: Int, periodMs: Double) -> Double {
         switch entrance {
+        case .scatter:
+            if periodMs > 0 && glyphCount > 0 {
+                let beats = glyphCount > scatterWideGlyphCount ? 2.0 : 1.0
+                let raw = (Double(glyphIndex) / Double(glyphCount)) * beats * periodMs
+                let sixteenth = periodMs / 4
+                return (raw / sixteenth).rounded() * sixteenth
+            }
+            return scatterStaggerMs * Double(glyphIndex)
+        case .trace:
+            return traceStaggerMs * Double(glyphIndex)
         case .print:
             return cappedStagger(step: printStaggerMs, spreadMax: printSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
         case .slide:
             return cappedStagger(step: slideStaggerMs, spreadMax: slideSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
-        case .cut, .fade, .drop, .rise:
+        case .cut, .drop, .rise, .fade, .gather:
             return 0
         }
     }
@@ -179,20 +220,30 @@ public enum Motion {
         return 1 - exp(-6 * t) * cos(9 * t)
     }
 
+    /// Deterministic hash to [-1, 1] (hashSigned in motion.ts).
+    static func hashSigned(_ a: Double, _ b: Double) -> Double {
+        let x = sin(a * 12.9898 + b * 78.233) * 43758.5453
+        return (x - floor(x)) * 2 - 1
+    }
+
+    static func clamp01(_ v: Double) -> Double {
+        v < 0 ? 0 : (v > 1 ? 1 : v)
+    }
+
     public static func exitForEntrance(_ entrance: Entrance) -> ExitKind {
         switch entrance {
         case .drop: return .fall
         case .rise: return .rise
-        case .print: return .trace
+        case .scatter, .gather: return .scatter
+        case .trace, .print: return .trace
         case .fade: return .fade
         case .cut: return .cut
         case .slide: return .slide
         }
     }
 
-    /// How long an exit runs. As in motion.ts, exits converge within one
-    /// beat when a beat grid exists (the natural duration is capped at the
-    /// period).
+    /// How long an exit runs. Exits converge within one beat when a beat
+    /// grid exists (the natural duration is capped at the period).
     public static func exitDurationMs(_ entrance: Entrance, glyphCount: Int, periodMs: Double) -> Double {
         let natural: Double
         switch exitForEntrance(entrance) {
@@ -200,6 +251,8 @@ public enum Motion {
             return 0
         case .fall, .rise, .slide:
             natural = 320
+        case .scatter:
+            natural = 420
         case .fade:
             natural = 300
         case .trace:
@@ -207,6 +260,16 @@ public enum Motion {
             natural = exitTraceRampMs + exitTraceStaggerMs * Double(last)
         }
         return periodMs > 0 ? min(natural, periodMs) : natural
+    }
+
+    /// When the recognition drop lands: the first beat head at or after the
+    /// fire time. Without a grid, with low confidence, or when the head is
+    /// further than dropMaxWaitMs away, the drop lands at once.
+    public static func dropHeadMs(fireAtMs: Double, nextBeatAtMs: Double, periodMs: Double, confidence: Double) -> Double {
+        if nextBeatAtMs <= 0 || periodMs <= 0 || confidence < 0.5 { return fireAtMs }
+        var head = nextBeatAtMs
+        if head < fireAtMs { head += ceil((fireAtMs - head) / periodMs) * periodMs }
+        return head - fireAtMs > dropMaxWaitMs ? fireAtMs : head
     }
 
     /// The transform of a leaving glyph; `input.elapsedMs` is the time since
@@ -223,6 +286,14 @@ public enum Motion {
             return GlyphTransform(dy: -48 * p, opacity: 1 - p)
         case .slide:
             return GlyphTransform(dx: slideExitDistance * p * p, opacity: 1 - p)
+        case .scatter:
+            return GlyphTransform(
+                dx: 44 * hashSigned(input.seed, Double(input.glyphIndex * 3 + 1)) * p,
+                dy: 44 * hashSigned(input.seed, Double(input.glyphIndex * 3 + 2)) * p,
+                scale: 1,
+                opacity: 1 - p,
+                rotateDeg: 14 * hashSigned(input.seed, Double(input.glyphIndex * 3 + 3)) * p
+            )
         case .trace:
             // Erased from the tail: the last glyph starts first.
             let delay = exitTraceStaggerMs * Double(input.glyphCount - 1 - input.glyphIndex)
@@ -233,17 +304,15 @@ public enum Motion {
         }
     }
 
-    static func clamp01(_ v: Double) -> Double {
-        v < 0 ? 0 : (v > 1 ? 1 : v)
-    }
-
-    public static func entranceDurationMs(_ entrance: Entrance, glyphCount: Int) -> Double {
+    /// How long an entrance runs for the whole line: the duration plus the
+    /// last glyph's stagger.
+    public static func entranceDurationMs(_ entrance: Entrance, glyphCount: Int, periodMs: Double = 0) -> Double {
         let last = glyphCount > 0 ? glyphCount - 1 : 0
-        return entranceDurationMsBase(entrance) + staggerMs(entrance, glyphIndex: last, glyphCount: glyphCount)
+        return entranceDurationMsBase(entrance) + staggerMs(entrance, glyphIndex: last, glyphCount: glyphCount, periodMs: periodMs)
     }
 
-    public static func entranceDone(_ entrance: Entrance, glyphCount: Int, elapsedMs: Double) -> Bool {
-        elapsedMs >= entranceDurationMs(entrance, glyphCount: glyphCount)
+    public static func entranceDone(_ entrance: Entrance, glyphCount: Int, elapsedMs: Double, periodMs: Double = 0) -> Bool {
+        elapsedMs >= entranceDurationMs(entrance, glyphCount: glyphCount, periodMs: periodMs)
     }
 
     /// 1 at the onset, decaying with a 120 ms time constant; 0 before it or without one.
@@ -260,60 +329,117 @@ public enum Motion {
         return frac == 0 ? 0 : 1 - frac
     }
 
+    /// Pull-back before the beat lands: 0 until 85% of the phase, a half-sine to 1 and back.
     static func anticipation(_ phase: Double) -> Double {
         if phase <= anticipationStart { return 0 }
         return sin(((phase - anticipationStart) / (1 - anticipationStart)) * Double.pi)
     }
 
     public static func glyphTransform(_ input: MotionInput) -> GlyphTransform {
-        if input.exiting {
-            return exitTransform(input)
-        }
-
         var dx: Double = 0
         var dy: Double = 0
         var scale: Double = 1
         var opacity: Double = 1
-        let elapsedMs = input.elapsedMs
+        var rotateDeg: Double = 0
+        if input.reducedMotion {
+            // A leaving glyph under reduced motion is simply gone.
+            return GlyphTransform(dx: dx, dy: dy, scale: scale, opacity: input.exiting ? 0 : 1, rotateDeg: rotateDeg)
+        }
+        if input.exiting {
+            return exitTransform(input)
+        }
 
-        switch input.entrance {
-        case .cut:
-            break
-        case .fade:
+        let entrance = input.entrance
+        let elapsedMs = input.elapsedMs
+        let glyphIndex = input.glyphIndex
+        if entrance == .drop || entrance == .rise {
+            let duration = entranceDurationMsBase(entrance)
+            var s: Double
+            if input.anticipationMs > 0 {
+                // Anchored to a beat head: the spring is re-parameterised so
+                // the glyph crosses home exactly at the landing (elapsed 0).
+                if elapsedMs < 0 {
+                    let a = clamp01(1 + elapsedMs / input.anticipationMs)
+                    s = spring(landingSpringU * a)
+                    scale = 1 - landingCrouch * sin(Double.pi * a)
+                } else {
+                    s = spring(landingSpringU + (1 - landingSpringU) * (elapsedMs / duration))
+                }
+            } else {
+                s = spring(elapsedMs / duration)
+            }
+            dy = (entrance == .drop ? -40 : 24) * (1 - s)
+            opacity = clamp01(s)
+        } else if entrance == .scatter {
+            let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
+            let s = spring((elapsedMs - delay) / entranceDurationMsBase(.scatter))
+            let r = 1 - s
+            dx = 30 * hashSigned(input.seed, Double(glyphIndex * 3 + 1)) * r
+            dy = 30 * hashSigned(input.seed, Double(glyphIndex * 3 + 2)) * r
+            rotateDeg = 12 * hashSigned(input.seed, Double(glyphIndex * 3 + 3)) * r
+            opacity = clamp01(s)
+        } else if entrance == .trace {
+            let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
+            opacity = clamp01((elapsedMs - delay) / traceRampMs)
+        } else if entrance == .fade {
             opacity = clamp01(elapsedMs / entranceDurationMsBase(.fade))
-        case .print:
-            let delay = staggerMs(.print, glyphIndex: input.glyphIndex, glyphCount: input.glyphCount)
+        } else if entrance == .print {
+            let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let local = clamp01((elapsedMs - delay) / entranceDurationMsBase(.print))
             scale = 1 + printPress * (1 - easeOut(local))
             opacity = local
-        case .drop, .rise:
-            // The spring without its beat-head anchoring (anticipationMs in
-            // motion.ts): the glyph crosses home over the plain duration.
-            let s = spring(elapsedMs / entranceDurationMsBase(input.entrance))
-            dy = (input.entrance == .drop ? -40 : 24) * (1 - s)
+        } else if entrance == .gather {
+            // All at once, each glyph from its own direction, on the same spring.
+            let s = spring(elapsedMs / entranceDurationMsBase(.gather))
+            let r = 1 - s
+            let angle = Double.pi * hashSigned(input.seed, Double(glyphIndex * 5 + 4))
+            dx = gatherDistance * cos(angle) * r
+            dy = gatherDistance * sin(angle) * r
             opacity = clamp01(s)
-        case .slide:
-            let delay = staggerMs(.slide, glyphIndex: input.glyphIndex, glyphCount: input.glyphCount)
+        } else if entrance == .slide {
+            let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let e = easeOut(clamp01((elapsedMs - delay) / entranceDurationMsBase(.slide)))
             dx = -slideDistance * (1 - e)
             opacity = e
         }
 
-        if input.hold != .still, entranceDone(input.entrance, glyphCount: input.glyphCount, elapsedMs: elapsedMs) {
+        if input.hold != .still,
+           entranceDone(entrance, glyphCount: input.glyphCount, elapsedMs: elapsedMs, periodMs: input.periodMs) {
+            // Never look synced on a guess: everything the beat drives is
+            // quartered while the engine's confidence is low.
             let damp = input.confidence < 0.5 ? 0.25 : 1
             let phase = derivePhase(timeMs: input.timeMs, nextBeatAtMs: input.nextBeatAtMs, periodMs: input.periodMs)
-            if input.silent {
+            let hold = input.hold
+            if input.silent && hold != .drift {
                 // A silent room: the beat-driven holds rest at identity.
-            } else if input.hold == .pulse {
+            } else if hold == .pulse {
+                // The character wave: the pulse travels across the line over one beat.
                 let waveDelay = input.periodMs > 0 && input.glyphCount > 0
-                    ? (Double(input.glyphIndex) / Double(input.glyphCount)) * input.periodMs
+                    ? (Double(glyphIndex) / Double(input.glyphCount)) * input.periodMs
                     : 0
                 let pulse = derivePulse(timeMs: input.timeMs - waveDelay, lastOnsetAtMs: input.lastOnsetAtMs)
                 let amplitude = (0.06 + 0.06 * input.low) * input.feel * (input.emphasized ? 1.6 : 1)
                 scale = 1 + amplitude * pulse * damp - anticipationDepth * anticipation(phase) * damp
+            } else if hold == .shake {
+                let pulse = derivePulse(timeMs: input.timeMs, lastOnsetAtMs: input.lastOnsetAtMs)
+                if pulse > 0.5 {
+                    let step = input.periodMs > 0
+                        ? floor(input.timeMs / input.periodMs) * 16 + floor(phase * 16)
+                        : floor(elapsedMs / 60)
+                    let k = input.seed + Double(glyphIndex) * 7.31
+                    dx = 1.5 * hashSigned(k, step) * damp
+                    dy = 1.5 * hashSigned(k + 0.5, step + 101) * damp
+                }
+            } else if hold == .breathe {
+                let cycle = (Double(input.bar % 2) + phase) / 2 + input.phaseOffset
+                scale = 1 + (0.02 + 0.02 * input.low) * damp * sin(2 * Double.pi * cycle)
+            } else if hold == .drift {
+                let amplitude = 2 + 4 * input.low
+                dx = amplitude * sin(elapsedMs / 1300 + Double(glyphIndex) * 1.7 + input.seed)
+                dy = amplitude * sin(elapsedMs / 1700 + Double(glyphIndex) * 2.3 + input.seed * 0.5 + 1)
             }
         }
 
-        return GlyphTransform(dx: dx, dy: dy, scale: scale, opacity: opacity, rotateDeg: 0)
+        return GlyphTransform(dx: dx, dy: dy, scale: scale, opacity: opacity, rotateDeg: rotateDeg)
     }
 }

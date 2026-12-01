@@ -22,6 +22,18 @@ struct SpikeFont: Identifiable, Hashable {
     ]
 }
 
+extension SpikeFont {
+    /// The bundled file for a direction font key and weight (fonts.ts:
+    /// only gothic has a separate bold file; every other face falls back
+    /// to its regular file).
+    static func file(fontKey: String, weight: String) -> String {
+        if let exact = all.first(where: { $0.key == fontKey && $0.weight == weight }) {
+            return exact.file
+        }
+        return all.first(where: { $0.key == fontKey })?.file ?? all[2].file
+    }
+}
+
 enum SpikeFontLoader {
     /// The bundled file's descriptor, or nil if the file is not in the app bundle.
     static func descriptor(forFile file: String) -> CTFontDescriptor? {
@@ -29,6 +41,25 @@ enum SpikeFontLoader {
         let ext = (file as NSString).pathExtension
         guard let url = Bundle.main.url(forResource: name, withExtension: ext) else { return nil }
         return FontFile.descriptor(at: url)
+    }
+
+    /// The file's PostScript name, for SwiftUI's Font.custom (the plain
+    /// lyric sheet and the nameplate are SwiftUI text, not Canvas glyphs).
+    static func postScriptName(forFile file: String) -> String? {
+        guard let descriptor = descriptor(forFile: file) else { return nil }
+        return CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String
+    }
+
+    /// Registers every bundled file with the process font manager so
+    /// Font.custom can use them. Core Text measurement does not need this
+    /// (it builds descriptors from the files directly).
+    static func registerAll() {
+        for font in SpikeFont.all {
+            let name = (font.file as NSString).deletingPathExtension
+            let ext = (font.file as NSString).pathExtension
+            guard let url = Bundle.main.url(forResource: name, withExtension: ext) else { continue }
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }
 
     /// Used only so the glyph screen still draws when a bundled file is missing;

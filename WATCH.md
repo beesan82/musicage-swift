@@ -1,6 +1,6 @@
-# Watch コンパニオン試作
+# Watch コンパニオン
 
-Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小試作です。
+Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・音のメーター）を見るためのコンパニオンです。試作として始まり、iPhone 側の製品化（SPIKE.md §8）に合わせて歌詞行の送信まで実装済みです。
 置き場所は Swift 版（このリポジトリ）です。Expo 版には触りません。
 
 ## 決まった事実（調査済み）
@@ -20,14 +20,18 @@ Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小
 | --- | --- | --- |
 | 共通 | `Shared/WatchPayload.swift` | 送る値の型（特徴量フレーム／再生状態）。両ターゲットにコンパイルされる |
 | iPhone | `App/MusicageSpike/Watch/PhoneWatchBridge.swift` | WCSession の iPhone 側。状態は updateApplicationContext＋届けば sendMessage、特徴量は sendMessage のみで約8回/秒に間引き |
-| iPhone | `App/MusicageSpike/Ear/EarSpikeView.swift` | 「耳」タブの開始/停止で状態を送り、フレームを橋へ流す（間引きは橋側） |
+| iPhone | `App/MusicageSpike/Stage/StageModel.swift` | 製品化で送信役はこちらへ移った。聴き取り開始で `listening`、認識ドロップと行の変化で `matched`（歌詞行つき）、停止で `idle` を送り、フレームも橋へ流す（間引きは橋側） |
 | Watch | `Watch/MusicageWatchApp.swift` / `Watch/WatchSession.swift` / `Watch/WatchContentView.swift` | SwiftUI の小さい画面。名板＋歌詞1行（無ければ曲名/状態）＋3バンドの縦バーと RMS バー。届いた値は平滑化して表示 |
 
 当初は ShazamKit 照合が無く、Watch に出るのは「聴き取り中／待機中」の
 状態とメーターだけでした。2026-12-01 に照合を追加（SPIKE.md §7.2）し、
 当たると `WatchNowPlaying(state: "matched", title, artist)` が届いて
-曲名・アーティストが出ます。歌詞1行の枠はまだ空です
-（`SHMediaItem` に歌詞は無く、Expo 版は LRCLIB で引いているため）。
+曲名・アーティストが出るようになりました。
+さらに同日の製品化（SPIKE.md §8）で、**歌詞の現在行も送るように
+なりました**：iPhone 側が LRCLIB の同期歌詞で行を追うたびに
+`lyricLine` を更新して送り、Watch 側は既存の実装どおり歌詞1行を
+最優先で表示します。同期歌詞の無い曲では `lyricLine` は空で、
+曲名・アーティストの名板表示になります。
 
 音声そのものは送りません。Watch へ出るのは 0〜1 の特徴量4値と表示文字列だけです。
 
@@ -59,6 +63,7 @@ Apple Watch SE 3 の腕で「MUSICAGE っぽい何か」を見るための最小
 
 - 実機でメーターが腕で動くか、間引き（約8回/秒＋平滑化）で
   「メーターらしく」見えるかを見る（2026-12-01 に確認済み）。
-- 二択の (a) 本編の認識結果を送る、は実施済み（曲名・アーティストのみ、
-  歌詞1行は未）。残るは (b) Watch 単体の耳（マイク＋その場メーター、
-  余力で SHManagedSession）。
+- 二択の (a) 本編の認識結果を送る、は実施済み（曲名・アーティスト＋
+  歌詞の現在行、SPIKE.md §8）。残るは (b) Watch 単体の耳（マイク＋
+  その場メーター、余力で SHManagedSession）。歌詞行の実機表示は
+  製品化後の次のビルドで確認する。

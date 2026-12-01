@@ -1,0 +1,358 @@
+import Foundation
+import MusicageCore
+import MusicageEar
+import Observation
+import UIKit
+
+/// The stage's wiring, ported from src/app/useStageSource.ts +
+/// src/recognition/useEarRecognition.ts + the MusicageApp glue (Expo repo,
+/// commit 63e4e68): one ear feeding one beat engine, the recognition
+/// controller, the 50 ms line scheduler, the surge, the auto-recognition
+/// trigger, and the watch companion's now-playing (with the current lyric
+/// line, which the spike never sent).
+///
+/// Clocks: everything runs on ProcessInfo.systemUptime in ms — the same
+/// clock EarMatch.matchedAtNativeMs is stamped on, and the ear frames'
+/// hostTime is the same mach clock, so no conversion layer is needed.
+@MainActor
+@Observable
+final class StageModel {
+    // MARK: Published (tab-level state)
+
+    private(set) var listening = false
+    private(set) var recognition: RecognitionViewState = .idle
+    /// The beat, published on a new pulse head or at most every 60 ms.
+    private(set) var beat: BeatState = .quiet
+    private(set) var direction: SongDirection?
+    private(set) var schedule: ScheduledLine?
+    private(set) var pastOutro = false
+    private(set) var roomQuiet = false
+    /// When the recognition drop fired (monotonic ms) and the beat as it
+    /// was then, for the drop's beat-head landing.
+    private(set) var dropAtMs: Double?
+    private(set) var dropBeat: (nextBeatAtMs: Double, periodMs: Double, confidence: Double)?
+    /// The track the drop has been seen for; the nameplate waits for it.
+    private(set) var confirmedTrackId: String?
+    private(set) var lastError: String?
+    /// The latest raw ear frame, for the ear tab's meters.
+    private(set) var frame: EarFrame?
+
+    // MARK: Per-frame values (read by the stage's TimelineView, not observed)
+
+    @ObservationIgnored private(set) var latestBeat: BeatState = .quiet
+    @ObservationIgnored private(set) var lastOnsetAtMs: Double = 0
+    @ObservationIgnored private(set) var surgeValue: Double = 0
+    @ObservationIgnored private(set) var envelopeLow: Double = 0
+    @ObservationIgnored private(set) var envelopeMid: Double = 0
+    @ObservationIgnored private(set) var envelopeHigh: Double = 0
+
+    // MARK: Machinery
+
+    @ObservationIgnored private let settingsModel: SettingsModel
+    @ObservationIgnored private let listener = EarListener()
+    @ObservationIgnored private let controller = RecognitionController()
+    @ObservationIgnored private let engine = BeatEngine()
+    @ObservationIgnored private let profile = EnergyProfile()
+    @ObservationIgnored private let trigger = AutoRecognitionTrigger()
+
+    @ObservationIgnored private var heardSound = false
+    @ObservationIgnored private var frozenBar = 0
+    @ObservationIgnored private var silentSinceMs: Double?
+    @ObservationIgnored private var previousPulse: Double = 0
+    @ObservationIgnored private var lastPublishedTs: Double?
+    @ObservationIgnored private var surgeLastTs: Double?
+    @ObservationIgnored private var accentLine = false
+    @ObservationIgnored private var lastEnvelopeTs: Double?
+
+    @ObservationIgnored private var previousSchedule: ScheduledLine?
+    @ObservationIgnored private var scheduleLinesToken: [LyricLine]?
+    @ObservationIgnored private var lastRecognizedTrackId: String?
+    @ObservationIgnored private var directionKey: String?
+    @ObservationIgnored private var schedulerTask: Task<Void, Never>?
+
+    static func nowMs() -> Double {
+        ProcessInfo.processInfo.systemUptime * 1_000
+    }
+
+    init(settingsModel: SettingsModel) {
+        self.settingsModel = settingsModel
+        controller.onStateChange = { [weak self] state in
+            guard let self else { return }
+            self.recognition = state
+            self.handleResultChange()
+        }
+        controller.startMatchHandler = { [weak self] in self?.beginNativeMatch() }
+        controller.cancelMatchHandler = { [weak self] in self?.listener.cancelMatching() }
+        schedulerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard let self else { return }
+                self.tick()
+            }
+        }
+    }
+
+    // MARK: - Listening
+
+    func start() {
+        guard !listening else { return }
+        listening = true
+        lastError = nil
+        heardSound = false
+        controller.setListening(true)
+        UIApplication.shared.isIdleTimerDisabled = true
+        PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(state: "listening"))
+        listener.start(
+            onFrame: { [weak self] frame in self?.receive(frame) },
+            onError: { [weak self] code in
+                guard let self else { return }
+                switch code {
+                case .interrupted:
+                    break // the engine restarts itself when the interruption ends
+                case .microphoneDenied:
+                    self.lastError = "マイクの使用が許可されていません。設定アプリで許可してください。"
+                    self.listening = false
+                case .audioSetupFailed:
+                    self.lastError = "音声を開始できませんでした。"
+                    self.listening = false
+                case .matchTimeout, .matchFailed, .invalidMatch:
+                    break // match errors arrive through the match callbacks
+                }
+            }
+        )
+    }
+
+    func stop() {
+        listener.stop()
+        listening = false
+        controller.setListening(false)
+        engine.reset()
+        profile.reset()
+        trigger.reset()
+        latestBeat = .quiet
+        beat = .quiet
+        surgeValue = 0
+        surgeLastTs = nil
+        silentSinceMs = nil
+        frozenBar = 0
+        roomQuiet = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(state: "idle"))
+    }
+
+    func recognize() {
+        controller.recognize()
+    }
+
+    private func beginNativeMatch() {
+        listener.startMatching(
+            timeoutMs: 20_000,
+            onMatch: { [weak self] match in
+                self?.controller.handleMatch(RecognitionMatchInfo(
+                    trackId: match.trackId,
+                    title: match.title,
+                    artist: match.artist,
+                    artworkUrl: match.artworkURL?.absoluteString,
+                    currentOffsetMs: match.currentOffsetMs,
+                    matchedAtMonotonicMs: match.matchedAtNativeMs
+                ))
+            },
+            onMatchError: { [weak self] code in
+                guard let self else { return }
+                // No engine to match on: the Expo module's rejected promise,
+                // which its catch turns into the match_failed copy.
+                if code == .audioSetupFailed {
+                    self.controller.handleMatchStartFailure()
+                } else {
+                    self.controller.handleMatchError(code: code.rawValue)
+                }
+            }
+        )
+    }
+
+    // MARK: - Ear frames -> beat engine, surge, publish
+
+    private func receive(_ frame: EarFrame) {
+        self.frame = frame
+        PhoneWatchBridge.shared.sendFeatures(WatchFeatures(
+            rms: Double(frame.rms), low: Double(frame.low),
+            mid: Double(frame.mid), high: Double(frame.high)
+        ))
+
+        let ts = frame.hostTimeSeconds * 1_000
+        let pushed = engine.push(BeatFeatures(
+            timestampMs: ts,
+            rms: Double(frame.rms), low: Double(frame.low),
+            mid: Double(frame.mid), high: Double(frame.high)
+        ))
+        heardSound = heardSound || Double(frame.rms) >= BeatConstants.silenceRms
+        var raw = pushed
+        if !heardSound { raw.silence = true }
+
+        if !raw.silence {
+            silentSinceMs = nil
+            frozenBar = raw.bar
+        } else if silentSinceMs == nil {
+            silentSinceMs = Self.nowMs()
+        }
+        let quiet = silentSinceMs.map { Self.nowMs() - $0 >= silenceRearmMs } ?? false
+        if quiet != roomQuiet { roomQuiet = quiet }
+
+        var next = raw
+        if raw.silence { next.bar = frozenBar }
+        latestBeat = next
+
+        // Band envelopes for the stage's meter: attack 20 ms, release 150 ms.
+        let dt = lastEnvelopeTs.map { ts - $0 } ?? 20
+        lastEnvelopeTs = ts
+        envelopeLow = Self.follow(envelopeLow, toward: Double(frame.low), dtMs: dt)
+        envelopeMid = Self.follow(envelopeMid, toward: Double(frame.mid), dtMs: dt)
+        envelopeHigh = Self.follow(envelopeHigh, toward: Double(frame.high), dtMs: dt)
+
+        // The surge: the acoustic profile OR the accent line on stage.
+        let acoustic = profile.push(EnergySample(
+            timestampMs: ts, energy: next.energy, low: Double(frame.low),
+            confidence: next.confidence, silence: next.silence, periodMs: next.periodMs
+        ))
+        let target = max(acoustic.strength, accentLine ? 1 : 0)
+        surgeValue = SurgeMath.smoothSurge(
+            current: surgeValue, target: target,
+            dtMs: surgeLastTs.map { ts - $0 } ?? 0
+        )
+        surgeLastTs = ts
+
+        if next.pulse > previousPulse { lastOnsetAtMs = ts }
+        let newPulseHead = next.pulse > previousPulse
+        previousPulse = next.pulse
+        if newPulseHead || lastPublishedTs == nil || ts - (lastPublishedTs ?? 0) >= 60 {
+            lastPublishedTs = ts
+            beat = next
+        }
+    }
+
+    private static func follow(_ current: Double, toward target: Double, dtMs: Double) -> Double {
+        let tau = target > current ? 20.0 : 150.0
+        if dtMs <= 0 { return current }
+        return current + (target - current) * (1 - exp(-dtMs / tau))
+    }
+
+    // MARK: - Result changes: direction, drop, watch
+
+    private func handleResultChange() {
+        let result = recognition.result
+        let track = result?.track
+        confirmedTrackId = track?.trackId
+
+        // The direction of the recognized song. Without lines the rules
+        // still give it a palette and texture, drawn from the seed.
+        var lines: [String] = []
+        if case .timestamped(_, let timedLines, _) = result {
+            lines = timedLines.map(\.text)
+        }
+        let newDirectionKey: String?
+        if let track {
+            newDirectionKey = "\(track.trackId)|\(lines.joined(separator: "\u{1}))"
+        } else {
+            newDirectionKey = nil
+        }
+        if newDirectionKey != directionKey {
+            directionKey = newDirectionKey
+            direction = track.map { directSongByRules(lines: lines, seed: "\($0.artist)/\($0.title)") }
+        }
+
+        // The recognition drop: once per new trackId. A re-anchor of the
+        // same track does not fire; neither does a result -> idle.
+        if let track, track.trackId != lastRecognizedTrackId {
+            lastRecognizedTrackId = track.trackId
+            let now = Self.nowMs()
+            dropAtMs = now
+            dropBeat = (latestBeat.nextBeatAtMs ?? 0, latestBeat.periodMs ?? 0, latestBeat.confidence)
+            profile.reset()
+            PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(
+                state: "matched", title: track.title, artist: track.artist,
+                lyricLine: currentLineText()
+            ))
+        }
+    }
+
+    private func currentLineText() -> String? {
+        guard let schedule, schedule.index >= 0, !schedule.isEmpty,
+              case .timestamped(_, let lines, _) = recognition.result,
+              schedule.index < lines.count
+        else { return nil }
+        return lines[schedule.index].text
+    }
+
+    // MARK: - The 50 ms scheduler tick
+
+    private func tick() {
+        let now = Self.nowMs()
+        var outroNow = false
+
+        if case .timestamped(_, let lines, let anchor) = recognition.result {
+            if scheduleLinesToken != lines {
+                // A different song (or its lines) starts the schedule over;
+                // a new anchor for the same lines keeps the previous line.
+                scheduleLinesToken = lines
+                previousSchedule = nil
+            }
+            let positionMs = songPositionMs(anchor: anchor, nowMonotonicMs: now)
+            let outro = isPastOutro(lines: lines, positionMs: positionMs)
+            outroNow = outro
+            let quiet = silentSinceMs.map { now - $0 >= silenceRearmMs } ?? false
+            let next: ScheduledLine
+            if outro || quiet {
+                if let previous = previousSchedule, previous.index == -1, previous.isEmpty {
+                    next = previous
+                } else {
+                    next = ScheduledLine(index: -1, startedAtMs: now, isEmpty: true)
+                }
+            } else {
+                next = scheduleLine(
+                    lines: lines, positionMs: positionMs, beat: latestBeat,
+                    nowMonotonicMs: now, previous: previousSchedule
+                )
+            }
+            let lineChanged = next != previousSchedule
+            if lineChanged || outro != pastOutro {
+                previousSchedule = next
+                schedule = next
+                pastOutro = outro
+                if lineChanged { lineDidChange(next, lines: lines) }
+            }
+        } else {
+            if schedule != nil {
+                schedule = nil
+                previousSchedule = nil
+                scheduleLinesToken = nil
+            }
+            if pastOutro { pastOutro = false }
+        }
+
+        // The room asks for a (re-)recognition.
+        let recognizing = recognition.phase == .listening || recognition.phase == .resolvingLyrics
+        let fire = trigger.push(AutoRecognitionInput(
+            nowMs: now,
+            silence: latestBeat.silence,
+            pastOutro: outroNow,
+            hasResult: recognition.result != nil,
+            recognizing: recognizing,
+            enabled: settingsModel.ready && settingsModel.settings.autoRecognize && listening
+        ))
+        if fire { controller.recognize() }
+    }
+
+    private func lineDidChange(_ line: ScheduledLine, lines: [LyricLine]) {
+        accentLine = false
+        if line.index >= 0, !line.isEmpty, let direction, line.index < direction.lines.count {
+            accentLine = direction.lines[line.index].accent
+        }
+        if line.index >= 0, !line.isEmpty, line.index < lines.count,
+           let track = recognition.result?.track {
+            PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(
+                state: "matched", title: track.title, artist: track.artist,
+                lyricLine: lines[line.index].text
+            ))
+        }
+    }
+}

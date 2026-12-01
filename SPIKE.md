@@ -1,4 +1,6 @@
-# フェーズ 1 スパイク
+# MUSICAGE Swift（旧フェーズ 1 スパイク／製品化済み）
+
+この文書はフェーズ 1 スパイクの記録として始まりました。2026-12-01 夜、佐事の指示で Swift 版を試作から製品形へ引き上げ、Expo 版フェーズ 2 相当との機能パリティまで実装しました。製品形の現状は **§8 製品化（2026-12-01）** にあります。§1〜§7 はスパイク期の記録です。
 
 検討書（`musicage-review/swift-migration-study.md`）§5.1 のフェーズ 1 のうち、次の 3 点を実機で試せる形にしたものです。結果は門 G1（Swift 版を続けるか）の判断材料になります。
 
@@ -178,3 +180,46 @@
 - **結果：8 ケース全てで Core Text 実機値と完全一致（送り幅・ascent・descent とも差 0）。** ascent / descent の出所も特定した：全 7 フォント共通で hhea ascent 1160 / descent -288（unitsPerEm 1000、OS/2 win も同値、typo は別値）で、Core Text も Skia も hhea を使う。
 - 留保：CanvasKit を SkFont 既定設定（FreeType ヒンティング）で測ると比例幅だけ整数ピクセルに丸まる（最大差 0.88）。ただし react-native-skia の iOS 用 libskia.a には Core Text スケーラ（`SkScalerContext_Mac`）だけが含まれ FreeType スケーラが無いため、iOS 実機の Expo では丸めは起きないはず、というのが推定の根拠。
 - 最終確定の手順（残件）：Expo リポジトリで作業ブランチ `feat/swift-measure-export` を切り、開発用画面から `advanceMeasure` と同梱フォントの typeface で 8 ケースを測って golden と同じ形式の JSON を共有シートで書き出し、`advance-golden.json` の `expected` と `source`（kind を `expo-skia` に）を差し替える。今回はブランチを作っていない（端末外で測れたため）。
+
+## 8. 製品化（2026-12-01）
+
+佐事の指示（「試作をやめて、MUSICAGE と同様の機能を仕上げてよ」）を受け、Expo 版フェーズ 2 相当との機能パリティまで引き上げた記録です。移植の正本は Expo 版コミット `63e4e68`。**この節の新規コードはコンパイル未検証**（この環境に Swift ツールチェーンが無いため、次の Codemagic ビルドで初めて確かめます）。MusicageCore の単体テストは追加済みですが、実行も未検証です（Codemagic の `swift test` ステップで回ります）。
+
+### 8.1 画面構成
+
+| タブ | 中身 |
+| --- | --- |
+| 舞台 | 製品のメイン。質感の地＋現在の歌詞行（または idle 時計／名板／plain 歌詞シート）＋帯域メーター＋caption |
+| 耳 | 聴き取りの開始・停止と手動の「曲を当てる」、認識の段階と文言、拍（BPM・信頼度・小節・無音）と 3 帯域の状態 |
+| 設定 | 曲の自動読み取り／質感（自動・なし・紙・粒子・闇・走査）／文字の大きさ／前後の行を表示。JSON で永続化 |
+| 計測 | 開発用（従来の Core Text 計測）。「字形」タブは**字形ラボ**として、このタブの中から入る形に移した |
+
+アプリの表示名は「MUSICAGE」に変更（バンドル ID `com.musicage.app.swift` は据え置き）。内部のターゲット名・型名（MusicageSpike 等）はそのまま。
+
+### 8.2 移植したもの（MusicageCore）
+
+- **拍エンジン**（`Beat/`）：`src/beat/beatEngine.ts` と `energyProfile.ts` を全量移植。20ms グリッド再サンプリング、オンセット、自己相関テンポ（60–180 BPM）、位相引き寄せ、小節頭推定、サージ検出（ガード条件含む）。合成クリックで 90/120/150 BPM にロックするテスト付き。
+- **演出 direction**（`Direction/`）：`ruleBasedDirector`・パレット 8 ファミリー・サージ色・検証器を移植。seed は `"${artist}/${title}"` の FNV-1a で決定的。モーションも全量（入り 9 種・滞留 5 種・拍頭アンカー・ドロップ着地・reducedMotion）。舞台レイアウト（印刷領域・行組み・段下げ・折り返し）も `Stage/StageLayout.swift` に移植。
+- **認識ループ**（`Recognition/`）：Expo の状態遷移を `RecognitionController` に再現。一発当てではなく、無音→有音エッジとアウトロ立ち上がりで自動再認識し、同曲は再錨のみ、エラー時は前の結果を保持。タイムアウト 20 秒、エラー文言は `recognitionCopy` と同一（`unavailable` のみ Swift 環境向けに文言変更）。
+- **同期歌詞**（`Recognition/`＋`Sync/`）：LRCLIB の `/api/get`→`/api/search` フォールバック、長さ許容差 3 秒、LRU 64 件キャッシュ、LRC パース。再生位置は Expo と同じく「照合時のオフセット＋単調時計の経過」の錨方式で、補正は再認識時の再錨のみ。行切替は拍頭アンカー（80ms/250ms 窓・信頼度 ≥0.5）とアウトロ 15 秒・無音 4 秒の idle 復帰まで `lineScheduler` どおり。LRCLIB のクライアントヘッダは `MUSICAGE/0.1 (personal-use Swift client)` に変更（Expo 版は Expo client 表記だったため）。
+- **質感 3 種**（アプリ側 `TextureShaders.metal`）：`grain` / `void` / `scan` を paper と同じ作りで Metal 移植。4 種すべてのドライバは `TextureBackground.swift` の `TextureDriver`（灯・焦点・色のフォロワと認識ドロップの暗転を含む）。
+- **設定**（`Settings/`）：Expo の永続設定は `autoRecognize` の 1 項目だけだが、製品形の設定タブとして質感の固定・文字の大きさ・前後の行表示も同じ JSON（`Documents/musicage-settings.json`）に足した。Expo 形式のファイル（autoRecognize のみ）も読める。読み込み完了前に既定値 ON で自動照合を発火させないガードは Expo どおり。
+
+### 8.3 舞台の配線（アプリ側）
+
+`Stage/StageModel.swift` が耳→拍エンジン→認識コントローラ→50ms スケジューラ→direction／ドロップ／サージ／Watch を配線し、`Stage/StageRenderer.swift` が Canvas に描く。時計は最初から systemUptime 系で統一できるため、Expo の clockConverter は不要だった。Watch へは認識ドロップ時と行が変わるたびに `WatchNowPlaying`（曲名・アーティスト・**現在の歌詞行**）を送る（WATCH.md 参照）。
+
+### 8.4 簡略化・未移植（正直な棚卸し）
+
+- **plain 歌詞シート**：Expo の段組み・行折り返しの全組版（plainSheet）は移植せず、見出し＋本文＋注記の静的シートにした。
+- **帯域メーター**：Expo の bandMeter（ピークティック等）は簡略化し、帯域エンベロープで駆動する 24 本のルールにした。
+- **visualizer の pattern 選択**（波形などの可視化パターン切替）は今回の 7 項目に含まれないため未移植。
+- **idle 時計の字の滞留モーション**（breathe の位相波）は付けず静止表示。ドロップ時の散り退場は実装済み。
+- **フェーズ 3（Claude API ディレクター）**は Expo 版にも無いため対象外。
+- 認識ドロップで最初の行を拍頭に着地させる処理は実装したが、ドロップ直後の行スケジュールとの兼ね合いは実機で要確認。
+
+### 8.5 次の確認
+
+1. Codemagic ビルド（`swift test` の結果含む）。
+2. 実機：舞台の行送りが拍に乗るか、paper 以外の質感の粒度、認識の継続動作（曲終わり→再認識）、Watch に現在の行が出るか、設定の永続化。
+3. G1 判定（Swift 版を本線にするか）は佐事の判断待ち。
