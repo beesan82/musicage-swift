@@ -103,10 +103,10 @@ do {
 } catch let error as LrclibRequestError {
 throw error
 } catch {
-throw LrclibRequestError(kind: Task.isCancelled || (error as NSError).code == NSURLErrorCancelled?.aborted:.network)
+throw LrclibRequestError(kind: Task.isCancelled || (error as NSError).code == NSURLErrorCancelled ? .aborted : .network)
 }
 
-if response.statusCode == 404 { return.notFound}
+if response.statusCode == 404 { return .notFound}
 if response.statusCode == 429 {
 throw LrclibRequestError(kind:.rateLimited, retryAfterSeconds: Self.parseRetryAfter(response))
 }
@@ -114,9 +114,9 @@ guard (200..<300).contains(response.statusCode) else {
 throw LrclibRequestError(kind:.http)
 }
 do {
-return.json(try JSONSerialization.jsonObject(with: data))
+return .json(try JSONSerialization.jsonObject(with: data))
 } catch {
-throw LrclibRequestError(kind: Task.isCancelled?.aborted:.malformed)
+throw LrclibRequestError(kind: Task.isCancelled ? .aborted : .malformed)
 }
 }
 
@@ -186,7 +186,7 @@ return components.url!
 private static func buildSearchUrl(track: Track) -> URL {
 var components = URLComponents(string: "https://lrclib.net/api/search")!
 var items = [URLQueryItem(name: "track_name", value: track.title)]
-if!track.artist.trimmingCharacters(in:.whitespaces).isEmpty {
+if !track.artist.trimmingCharacters(in:.whitespaces).isEmpty {
 items.append(URLQueryItem(name: "artist_name", value: track.artist))
 }
 components.queryItems = items
@@ -229,9 +229,9 @@ guard let record = toLyricsRecord(payload), let dict = payload as? [String: Any]
 let duration = dict["duration"] as? NSNumber
 return LrclibSearchCandidate(
 record: record,
-trackName: dict["trackName"] as? String?? "",
-artistName: dict["artistName"] as? String?? "",
-durationMs: duration.flatMap { $0.doubleValue.isFinite && $0.doubleValue > 0? $0.doubleValue * 1_000: nil}
+trackName: dict["trackName"] as? String ?? "",
+artistName: dict["artistName"] as? String ?? "",
+durationMs: duration.flatMap { $0.doubleValue.isFinite && $0.doubleValue > 0 ? $0.doubleValue * 1_000 : nil}
 )
 }
 
@@ -263,7 +263,7 @@ let folded = (name as NSString).precomposedStringWithCompatibilityMapping.lowerc
 let unbracketed = bracketRegex.stringByReplacingMatches(
 in: folded, range: NSRange(folded.startIndex..., in: folded), withTemplate: ""
 )
-let base = unbracketed.trimmingCharacters(in:.whitespaces).isEmpty? folded: unbracketed
+let base = unbracketed.trimmingCharacters(in:.whitespaces).isEmpty ? folded : unbracketed
 return stripRegex.stringByReplacingMatches(
 in: base, range: NSRange(base.startIndex..., in: base), withTemplate: ""
 )
@@ -272,8 +272,8 @@ in: base, range: NSRange(base.startIndex..., in: base), withTemplate: ""
 /// What a record is worth to the stage: synced lines first, then text,
 /// then an instrumental mark.
 private func lyricsRank(_ record: LrclibLyricsRecord) -> Int {
-if!record.instrumental, (record.syncedLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines)!= "" { return 3}
-if!record.instrumental, (record.plainLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines)!= "" { return 2}
+if !record.instrumental, (record.syncedLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines) != "" { return 3}
+if !record.instrumental, (record.plainLyrics?? "").trimmingCharacters(in:.whitespacesAndNewlines) != "" { return 2}
 if record.instrumental { return 1}
 return 0
 }
