@@ -57,6 +57,8 @@ workflows:
           swift test --package-path Packages/MusicageCore
           swift test --package-path Packages/MusicageTypeset
           swift test --package-path Packages/MusicageEar
+      - name: Download Metal Toolchain (Xcode 27 splits it out; .metal files fail to compile without it)
+        script: xcodebuild -downloadComponent MetalToolchain
       - name: Generate Xcode project (XcodeGen)
         script: |
           brew install xcodegen
