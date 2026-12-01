@@ -252,7 +252,7 @@ return abs(duration.doubleValue * 1_000 - known) > searchDurationToleranceMs
 
 // MARK: - Name matching (normalizeName / pickSearchCandidate)
 
-private let bracketRegex = try! NSRegularExpression(pattern: "\\s*[\\(\\[（]*[\\)\\]）】]")
+private let bracketRegex = try! NSRegularExpression(pattern: "\\s*[\\(\\[（【][^\\)\\]）】]*[\\)\\]）】]")
 private let stripRegex = try! NSRegularExpression(pattern: "[\\s\\p{P}\\p{S}]+")
 
 /// A name as LRCLIB and ShazamKit might each spell it: compatibility forms

@@ -251,7 +251,7 @@ final class StageModel {
         }
         let newDirectionKey: String?
         if let track {
-            newDirectionKey = "\(track.trackId)|\(lines.joined(separator: "\u{1}))"
+            newDirectionKey = track.trackId + "|" + lines.joined(separator: "\u{1}")
         } else {
             newDirectionKey = nil
         }
