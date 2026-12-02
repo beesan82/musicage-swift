@@ -67,7 +67,7 @@ final class EarSessionDelegate: NSObject, SHSessionDelegate {
   }
 
   func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: Error?) {
-    listener?.sessionDidNotFind(in: session, failed: error != nil)
+    listener?.sessionDidNotFind(in: session, error: error)
   }
 }
 #endif

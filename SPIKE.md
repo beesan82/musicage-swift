@@ -248,3 +248,67 @@
 - Expo のマイク状態「requesting」（許可を求めている間）は Swift 側に該当する状態が無く、ボタン無効化もしていない。
 - Toggle の見た目（thumb の色など）は SwiftUI の既定に寄せており、Expo の Switch と完全一致ではない。
 - 細かい見た目（シートの高さ、フェードの速さ、タップの当たり判定）は実機確認待ち。
+
+### 8.8 実機フィードバック対応（ビルド4、2026-12-02夜）
+
+ビルド4の実機報告（「トップ画面に日付がない」「ビジュアライザがない」「読み取りは成功しない」）への対応ラウンド。いずれもコンパイル未検証（この VM に Swift/Xcode が無い。初回確認は Codemagic のビルドと `swift test`）。
+
+#### 認識（ShazamKit 照合）
+
+経路を端から端まで実コードで追った。耳（EarListener／EarMatcher）は Expo ネイティブモジュールの忠実な移植で、音声セッション・タップ・matchStreamingBuffer 供給・20秒タイムアウト・エラー写像に移植漏れは見つからなかった。手動ボタン→StageModel.recognize()→RecognitionController→startMatchHandler の配線、自動認識トリガ（無音→有音・outro の各エッジ）も原典どおり。
+
+コード上で確認できた唯一の欠陥は **ShazamKit のエンタイトルメントがアプリに無い**こと。カタログ照合には App ID 側の App Service（2026-12-01 に有効化済み）に加えてアプリ側の `com.apple.developer.shazamkit` が要る、というのが Xcode の Capability が書く内容であり、project.yml には逆に「エンタイトルメントは不要」と誤ったコメントがあった。`App/MusicageSpike/MusicageSpike.entitlements` を新設し、project.yml の対象に配線した（コメントも訂正）。
+
+あわせて、失敗の切り分け用に診断を配線した：SHSession の実エラー（ドメインとコード、例 `com.apple.ShazamKit 202`）・タイムアウト・エンジン停止を EarListener の `onMatchDiagnostic` から StageModel.matchDiagnostic へ流し、Chrome のメッセージ下（10pt の小行）と設定シート開発用ブロックに表示する。利用者向け文言は Expo のコピーのまま変えていない。
+
+**ただし同夜の追加証拠で見立ては変わった。** 22:40、佐事から「Apple Watch の方、いつの間にか曲が読み取れてた」と報告があった。Watch は表示専用で、WatchNowPlaying（matched）を送れるのは Swift 版 iPhone アプリだけなので、照合→RecognitionController→StageModel のドロップ分岐（Watch 送信と direction 設定は同じ handleResultChange 内）は少なくとも一度は完走している。つまり「照合の全面失敗」ではない。舞台側には Watch 送信に無い表示ゲートがある：未同期の名板は `roomQuiet` でない間だけ（無音が約4秒続くと待機画面へ戻る）、同期行はスケジュールの位置が範囲内のときだけ、待機画面で曲名が出るのはグリフ描画のキャプション行だけ。曲が終わった／止めた後に iPhone を見ると「成功していない」ように見え、Watch は最後の状態を保持する既知の癖で成功が残って見える、という筋が全証拠と矛盾しない。エンタイトルメント追加は仕様上の正しさとして残すが、「これが原因だった」とは断定しない。次回実機では、手動読み取りが失敗した直後に Chrome 下の診断行（エラーコード）を読むことで、セッション拒否（102/202 系）か未発見かを切り分けられる。
+
+#### 待機画面の時計・日付
+
+buildClockIfNeeded／drawIdle は Expo の composeClock の忠実な移植で、座標・色・フォントキー・printArea の計算に静的な誤りは特定できなかった。そこで描画パイプライン自体を実フォントで固定するテストを追加した（MusicageTypeset の GlyphOutlineTests：同梱 TTF を読み、数字・コロン・日付文字のグリフ番号とパスが空でないこと、実寸（26px）でもパスが残ること、上下反転の向きを検証。期待値は実 TTF を実測して決めた）。あわせて StageRenderer が描画のたびに「時計グリフ数／フォント代替の有無」を clockDiagnostic に記録し、設定シート開発用ブロックで読めるようにした。次回実機で「グリフ0字（＝構築側）」「代替あり（＝フォント解決）」「字数正常なのに見えない（＝描画・色側）」を切り分けられる。なお Expo 原典にある「日付ベースラインをメーターの余地で抑えるクランプ」は Swift 移植で落ちていたが、通常の画面比では日付行は印刷領域内に収まるため今回の症状の原因ではない（未復元）。
+
+#### ビジュアライザ
+
+Expo の src/visualizer と bandMeter.ts を MusicageCore へ移植した（Visualizer/ に7ファイル：EarLevel、Discipline、Patterns、SelectPattern、PatternStore、BandMeter、PatternReading。単体テスト4ファイル、期待値は Expo の __tests__ が正本）。fnv1a は JS（UTF-16 単位）と Swift 既存実装が一致することを確認した。
+
+アプリへの組み込み：StageModel が曲の確定時に PatternBook（Documents の musicage-patterns.json、設定ファイルの隣）を引き、記憶が無ければ PatternObserver が拍のサンプルで曲を聞いて選び、結果をブックに覚える。StageRenderer は従来の簡易メーターを廃し、planStageVisualizer に従って全舞台（時計＝bars、名板＝曲のパターン、シート＝bars-bold、同期＝曲のパターン）にフルメーター（帯域フォロワー、bars-bold のピークティックとキックのアクセント点灯、パターン切替の 1200ms クロスフェード）を描く。設定シート開発用ブロックに patternReading の行も復活した。
+
+簡略化・未移植（正直な記録）：
+- 描画できるパターンは bars／bars-bold のみ。これは Expo 側の registry も現行ビルドでは同じ（wave／ripple／stipple／curtain／ring／landscape は選ばれても bars に落ちる）。背面パターンの 0.6 倍・行クリアランスは計画（plan）には入るが、描画対象が無いため実効していない。
+- メーターの帯域フォロワーは両バリアントで共有（Expo は BandMeter のマウントごと）。入力は StageModel の平滑済みエンベロープ（Expo は拍の共有値）。
+- PatternBook は同期読み込みに変更（TS は Promise）。読み込み直後の LRU 順序は不定、保存はキーソートで決定的にした（パースは順序非依存なのでファイル互換は保たれる）。
+
+#### 次の確認
+
+1. Codemagic ビルド（新規テスト含む `swift test` の結果）。
+2. 実機：手動読み取りの成否（失敗時は診断行のコード）、待機画面の時刻＋日付、設定シート開発用の時計診断、各舞台のビジュアライザの動き。
+
+### 8.9 Watch 単体スパイク（2026-12-02夜）
+
+§8.8 のビルドを出す前に、本人から根本の指摘があった：「Apple Watch で完結できない？ 2つのアプリを立ち上げるくらいなら iPhone で Expo 版を立ち上げて終わり」。現行の Watch は表示専用（耳は iPhone）で、その分担のままでは Swift 版の存在理由が細る。そこで Watch 単体スパイクを先に実装し、§8.8 の修正分と合わせて1回のビルドで出す方針にした。成功基準は「iPhone アプリを開かずに、腕のマイクで曲を読み取り、曲名と歌詞の現在行を腕に表示する」一連が実機で通ること。通らなければ Swift 版ごと畳む判断材料になる。
+
+#### 実装
+
+- **単体の耳**（`Watch/WatchStandaloneEar.swift`）：SHManagedSession（watchOS 10+）が録音・署名生成・照合を担う。`results` の連続モードで聞き取り、一時的な `.noMatch` は聞き取り継続（iPhone 側が nil エラーの didNotFind を継続扱いするのと同じ）、20秒で `cancel()` して打ち切り（iPhone 側の照合タイムアウトと同値）。当たった media item は EarListener と同じ読み方（shazamID／title／artist／predictedCurrentMatchOffset、無効なら matchOffset）で取り出す。失敗時は ShazamKit のドメイン／コードを診断として保持し、画面の小行に出す（§8.8 の iPhone 側診断と同じ流儀）。
+- **歌詞と現在行**：MusicageCore の LrclibClient で Watch の通信から直接引く（キャッシュなし）。`resolveLyrics` で LyricResult にし、同期歌詞があれば照合オフセットを LyricAnchor にして歌詞時計で位置を進め、250ms ごとに現在行＋次行を更新する。行の選択は Core に追加した `lyricWindow`（`Sync/LyricWindow.swift`、単体テスト7件）：activeLyricIndex の上に「空テキスト行（間奏）は読み飛ばし、現在行は直前の歌唱行、次行は次の歌唱行」という小画面向け規則を載せた。プレーン歌詞は先頭2行の静止表示（`plainLyricWindow`）。
+- **Core の watchOS 対応**：MusicageCore は全ソースが Foundation のみ import だったため、Package.swift に `.watchOS(.v10)` を足し、Watch ターゲットがパッケージをリンクする形にした（専用の最小クライアントは作らない。理由：LRCLIB の検索・正規化・行パースは検証済みの資産で、二重実装は突き合わせコストの方が高い）。
+- **エンタイトルメントと Info.plist**：Watch ターゲットにも `Watch/MusicageWatch.entitlements`（`com.apple.developer.shazamkit`）を用意し project.yml に配線。マイク用途説明文（iPhone と同じ文言）も Watch 側に設定した。SHManagedSession はマイク許可を自ら求め、その際にこの文言を使う（WWDC23 セッション 10051 の説明どおり）。Watch の deployment target は既に 10.0 で、引き上げは不要だった。
+- **UI**：既存の名板レイアウトを土台に、単体が動作中／結果保持中は単体側を優先表示（状態・曲名／アーティスト・現在行＋次行・診断小行）し、単体が待機のときは従来の iPhone フィード（歌詞行／曲名／3バンドメーター）がフォールバックで残る。PhoneWatchBridge 経路は無変更。「腕で読み取る」開始ボタン、「止める」、「閉じる」（結果を捨てて iPhone 表示へ）を追加。ボタン追加で小さい Watch では収まらないため、内容は ScrollView にした。
+
+#### API の裏取り（ドキュメントで確認できた範囲）
+
+- SHManagedSession：watchOS 10.0+、`init()` は Shazam カタログ用、`prepare() async`、`result() async` と `results` AsyncSequence、`cancel()` で録音停止とシーケンス終了（Apple のクラスリファレンスと WWDC23 10051 で確認）。
+- 照合結果の読み方（predictedCurrentMatchOffset 等）は、このリポジトリでコンパイル実績のある iPhone 側 EarListener のコードが正本。
+- 確認できていない前提：`results` の要素型の細部（`.error` の関連値が SHError であること）と、SHError を NSError にブリッジしたときのドメイン表記。診断表示は `(error as NSError).domain/.code` を使うため、表記が想定と違っても表示が崩れるだけで照合フローには影響しない。初回ビルドと実機で確認する。
+
+#### 割り切り・既知の制約
+
+- 前面で開いている間だけ聞き取れる。手首を下ろしてサスペンドされれば照合は止まり、最後の状態が保持表示される（従来の癖と同じ）。
+- 単体モードに帯域メーターは無い（SHManagedSession は特徴量を公開しない）。メーターは iPhone フィード側のみ。
+- 単体の結果は永続化しない。Watch アプリが終了すれば消え、次回は iPhone フィードから始まる。
+- Watch 側 App ID（`com.musicage.app.swift.watchkitapp`）の ShazamKit App Service 有効化は本体がブラウザで別途実施。有効化でプロファイルが無効化される場合は、iPhone 側（§8.8）のときと同様に Codemagic 側で同じ参照名のまま再取得が要る可能性がある。
+
+#### 次の確認
+
+1. Codemagic ビルド（§8.8 と本節をまとめて。`swift test` に LyricWindowTests 7件が加わる）。
+2. 実機：iPhone アプリを開かずに Watch だけで「腕で読み取る」→照合→曲名＋現在行が出るか。マイク許可ダイアログの出方（文言つきで出るか）。歌詞が腕の通信（iPhone 経由／Wi-Fi）で取れるか。曲の途中から読み取った場合に現在行が合うか。失敗時は診断小行のコードを控える。

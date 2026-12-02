@@ -55,6 +55,13 @@ public final class EarListener {
   private var matchTimer: DispatchWorkItem?
   private var onMatch: ((EarMatch) -> Void)?
   private var onMatchError: ((ErrorCode) -> Void)?
+  /// Plain-text detail about how the last match ended (the ShazamKit
+  /// error's domain and code, a timeout, a refusal to start), for the
+  /// stage's diagnostic line. The Expo module collapsed all of this into
+  /// its error codes, which left a refused session indistinguishable from
+  /// a network failure on the device; the detail is diagnostic only and
+  /// never leaves the device.
+  private var onMatchDiagnostic: ((String) -> Void)?
 
   public init(callbackQueue: DispatchQueue = .main) {
     self.callbackQueue = callbackQueue
@@ -98,11 +105,13 @@ public final class EarListener {
   public func startMatching(
     timeoutMs: Double,
     onMatch: @escaping (EarMatch) -> Void,
-    onMatchError: @escaping (ErrorCode) -> Void
+    onMatchError: @escaping (ErrorCode) -> Void,
+    onMatchDiagnostic: ((String) -> Void)? = nil
   ) {
     controlQueue.async {
       self.onMatch = onMatch
       self.onMatchError = onMatchError
+      self.onMatchDiagnostic = onMatchDiagnostic
       self.beginMatch(timeoutMs: timeoutMs)
     }
   }
@@ -121,6 +130,19 @@ public final class EarListener {
   private func emitMatchError(_ code: ErrorCode) {
     guard let onMatchError else { return }
     callbackQueue.async { onMatchError(code) }
+  }
+
+  private func emitMatchDiagnostic(_ detail: String) {
+    guard let onMatchDiagnostic else { return }
+    callbackQueue.async { onMatchDiagnostic(detail) }
+  }
+
+  /// "domain code" of a ShazamKit failure, e.g. "com.apple.ShazamKit 202"
+  /// (the App Service / entitlement is missing) — the one fact that tells
+  /// a refused session apart from a song that simply was not found.
+  private static func diagnostic(of error: Error) -> String {
+    let ns = error as NSError
+    return "\(ns.domain) \(ns.code)"
   }
 
   private func startEngine() {
@@ -262,6 +284,7 @@ public final class EarListener {
   private func beginMatch(timeoutMs: Double) {
     guard !matching else { return }
     guard let engine, engine.isRunning else {
+      emitMatchDiagnostic("照合を開始できませんでした（エンジン停止中）")
       emitMatchError(.audioSetupFailed)
       return
     }
@@ -277,6 +300,7 @@ public final class EarListener {
     let timer = DispatchWorkItem { [weak self] in
       guard let self, self.matching else { return }
       self.endMatch()
+      self.emitMatchDiagnostic("制限時間内に照合が終わりませんでした")
       self.emitMatchError(.matchTimeout)
     }
     matchTimer = timer
@@ -332,14 +356,18 @@ public final class EarListener {
     }
   }
 
-  /// Called on ShazamKit's callback thread. `failed == false` is a
-  /// transient miss: keep streaming, as in the Expo module.
-  func sessionDidNotFind(in shazam: SHSession, failed: Bool) {
-    guard failed else { return }
+  /// Called on ShazamKit's callback thread. `error == nil` is a
+  /// transient miss: keep streaming, as in the Expo module. A real error
+  /// ends the match, and its domain and code go to the diagnostic line
+  /// before the (Expo-shaped) error code does.
+  func sessionDidNotFind(in shazam: SHSession, error: Error?) {
+    guard let error else { return }
     let sessionId = ObjectIdentifier(shazam)
+    let detail = Self.diagnostic(of: error)
     controlQueue.async {
       guard self.matching, let current = self.shazamSession, ObjectIdentifier(current) == sessionId else { return }
       self.endMatch()
+      self.emitMatchDiagnostic("照合エラー: \(detail)")
       self.emitMatchError(.matchFailed)
     }
   }
@@ -347,6 +375,7 @@ public final class EarListener {
   private func finishInvalidMatch(sessionId: ObjectIdentifier) {
     guard matching, let current = shazamSession, ObjectIdentifier(current) == sessionId else { return }
     endMatch()
+    emitMatchDiagnostic("照合結果の位置を読めませんでした")
     emitMatchError(.invalidMatch)
   }
 }

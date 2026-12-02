@@ -61,7 +61,7 @@ struct StageView: View {
         .ignoresSafeArea()
         .onAppear { model.start() }
         .sheet(isPresented: $settingsVisible) {
-            SettingsView(settings: settings, theme: theme)
+            SettingsView(settings: settings, theme: theme, model: model, stageDiagnostic: renderer.clockDiagnostic)
                 .presentationBackground(theme.surface)
         }
     }

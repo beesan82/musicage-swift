@@ -1,0 +1,171 @@
+import Foundation
+import XCTest
+@testable import MusicageCore
+
+// Port of src/visualizer/__tests__/patternStore.test.ts (Expo repo). The
+// TypeScript book loads asynchronously (`ready`); this port loads
+// synchronously at creation, so the "chosen before the stored keys arrive"
+// test is expressed as its meaning: a session choice overrides the stored
+// key for the same song and never drops the other stored keys.
+// Unverified: this VM has no Swift toolchain; these run first on Codemagic.
+
+final class PatternStoreTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("musicage-pattern-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func parsed(_ text: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func testFileHoldsKeysAndVersionOnly() {
+        let text = serializePatternEntries(["shazam-1": .ripple, "shazam-2": .barsBold])
+        let object = parsed(text)
+        XCTAssertEqual(object["version"] as? Int, PatternRules.version)
+        XCTAssertEqual(
+            object["patterns"] as? [String: String],
+            ["shazam-1": "ripple", "shazam-2": "bars-bold"]
+        )
+        XCTAssertEqual(Set(object.keys), Set(["version", "patterns"]))
+    }
+
+    func testRulesVersionIs2() {
+        XCTAssertEqual(PatternRules.version, 2)
+    }
+
+    func testOtherVersionReadsAsNoPatterns() {
+        XCTAssertEqual(parsePatternEntries("{\"patterns\":{\"a\":\"wave\"}}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":1,\"patterns\":{\"a\":\"wave\"}}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":\"2\",\"patterns\":{\"a\":\"wave\"}}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\"}}"), ["a": .wave])
+        // Explicit versions round-trip, and only under their own version.
+        XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7), version: 7), ["a": .ring])
+        XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7)), [:])
+    }
+
+    func testAfterRulesChangeSongIsObservedAgain() throws {
+        // The device's file as build 15a (version 1) left it.
+        let store = FilePatternStore(directory: directory)
+        let url = directory.appendingPathComponent(PatternStoreConstants.fileName)
+        try "{\"version\":1,\"patterns\":{\"shazam-1\":\"ring\",\"shazam-2\":\"wave\"}}"
+            .write(to: url, atomically: true, encoding: .utf8)
+        let book = PatternBook(store: store)
+        // Not remembered: the stage observes the song again.
+        XCTAssertNil(book.recall("shazam-1"))
+        book.remember("shazam-1", .curtain)
+        // The file now holds the new choice under the current version, and
+        // nothing from the old rules.
+        let written = parsed(try String(contentsOf: url, encoding: .utf8))
+        XCTAssertEqual(written["version"] as? Int, PatternRules.version)
+        XCTAssertEqual(written["patterns"] as? [String: String], ["shazam-1": "curtain"])
+    }
+
+    func testSerializeDropsMalformedEntries() {
+        let object = parsed(serializePatternEntries(["shazam-1": .ring, "": .bars]))
+        XCTAssertEqual(object["patterns"] as? [String: String], ["shazam-1": "ring"])
+    }
+
+    func testParseDropsMalformedContentAndUnknownKeys() {
+        XCTAssertEqual(parsePatternEntries("{not json"), [:])
+        XCTAssertEqual(parsePatternEntries("null"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":[]}"), [:])
+        XCTAssertEqual(
+            parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\",\"b\":\"mandala\",\"c\":3,\"\":\"bars\"}}"),
+            ["a": .wave]
+        )
+    }
+
+    func testFileStoreRoundTrip() {
+        let store = FilePatternStore(directory: directory)
+        XCTAssertEqual(store.load(), [:])
+        XCTAssertTrue(store.save(["a": .wave]))
+        XCTAssertEqual(store.load(), ["a": .wave])
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent(PatternStoreConstants.fileName).path
+        ))
+        // The written content is exactly the serialized form.
+        let text = try? String(
+            contentsOf: directory.appendingPathComponent(PatternStoreConstants.fileName),
+            encoding: .utf8
+        )
+        XCTAssertEqual(text, serializePatternEntries(["a": .wave]))
+    }
+
+    func testFileStoreFailureIsNotFatal() throws {
+        // A path whose parent is a regular file can neither be read nor written.
+        let blocker = directory.appendingPathComponent("blocker")
+        try "x".write(to: blocker, atomically: true, encoding: .utf8)
+        let store = FilePatternStore(fileURL: blocker.appendingPathComponent("patterns.json"))
+        XCTAssertEqual(store.load(), [:])
+        XCTAssertFalse(store.save(["a": .wave]))
+    }
+
+    // MARK: PatternBook
+
+    func testBookRemembersAndWrites() {
+        let store = MemoryPatternStore()
+        let book = PatternBook(store: store)
+        XCTAssertNil(book.recall("shazam-1"))
+        book.remember("shazam-1", .curtain)
+        XCTAssertEqual(book.recall("shazam-1"), .curtain)
+        let saved = parsed(store.saved ?? "")
+        XCTAssertEqual(saved["version"] as? Int, PatternRules.version)
+        XCTAssertEqual(saved["patterns"] as? [String: String], ["shazam-1": "curtain"])
+    }
+
+    func testBookRecallsAfterRestart() {
+        let store = MemoryPatternStore()
+        let first = PatternBook(store: store)
+        first.remember("shazam-1", .ring)
+        let second = PatternBook(store: store)
+        XCTAssertEqual(second.recall("shazam-1"), .ring)
+    }
+
+    func testSessionChoiceOverridesStoredAndKeepsOthers() {
+        let store = MemoryPatternStore(initial: ["shazam-1": .ring, "shazam-2": .stipple])
+        let book = PatternBook(store: store)
+        book.remember("shazam-1", .wave)
+        XCTAssertEqual(book.recall("shazam-1"), .wave)
+        XCTAssertEqual(book.recall("shazam-2"), .stipple)
+        let saved = parsed(store.saved ?? "")
+        XCTAssertEqual(
+            saved["patterns"] as? [String: String],
+            ["shazam-1": "wave", "shazam-2": "stipple"]
+        )
+    }
+
+    func testBookKeepsMostRecentUpToLimit() {
+        let book = PatternBook(store: MemoryPatternStore(), limit: 2)
+        book.remember("a", .wave)
+        book.remember("b", .ring)
+        _ = book.recall("a")
+        book.remember("c", .curtain)
+        XCTAssertNil(book.recall("b"))
+        XCTAssertEqual(book.recall("a"), .wave)
+        XCTAssertEqual(book.recall("c"), .curtain)
+    }
+
+    func testBookDefaultLimitIsPatternMemoryLimit() {
+        XCTAssertEqual(PatternStoreConstants.memoryLimit, 256)
+        let book = PatternBook(store: MemoryPatternStore())
+        for i in 0...PatternStoreConstants.memoryLimit {
+            book.remember("track-\(i)", .wave)
+        }
+        XCTAssertNil(book.recall("track-0"))
+        XCTAssertEqual(book.recall("track-\(PatternStoreConstants.memoryLimit)"), .wave)
+    }
+
+    func testBookRefusesEmptyTrackId() {
+        let book = PatternBook(store: MemoryPatternStore())
+        book.remember("", .wave)
+        XCTAssertNil(book.recall(""))
+    }
+}

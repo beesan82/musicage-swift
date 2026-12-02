@@ -73,6 +73,21 @@ final class StageRenderer {
     private var clockSecond: Int?
     private var clockGlyphs: [ClockGlyph] = []
     private var clockFocus = SurfaceModel.idleFocus
+    /// What the last idle draw built, for the settings sheet's development
+    /// block: the clock's glyph count and whether the scene builder fell
+    /// back to a system font. A black idle stage can be told apart with
+    /// this (no glyphs built / fallback font / glyphs built but unseen).
+    private(set) var clockDiagnostic = "時計はまだ描かれていません"
+
+    // The visualizer's meter state (bandMeter.ts): the three band
+    // followers, the bars-bold peaks, and the pattern crossfade.
+    private var meterLow: Double = 0
+    private var meterMid: Double = 0
+    private var meterHigh: Double = 0
+    private var meterLastTs: Double?
+    private var meterPeaks: [Double] = []
+    private var vizKey: VisualizerKey = .bars
+    private var vizLeaving: (key: VisualizerKey, atMs: Double)?
 
     private struct ClockGlyph {
         var glyph: DrawGlyph
@@ -139,17 +154,19 @@ final class StageRenderer {
 
         switch kind {
         case .synced:
+            // The visualizer sits behind the line (StageVisualizer).
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now)
             drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
         case .idle:
             drawIdle(model: model, in: &context, area: area, viewport: viewport, palette: palette, now: now, date: date)
-            drawMeter(model: model, in: &context, area: area, palette: palette)
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now)
         case .plain, .unsynced:
             // The sheet / nameplate themselves are SwiftUI overlays; the
             // Canvas carries the meter and the caption note.
             if idleExiting != nil {
                 drawIdleExit(model: model, in: &context, palette: palette, now: now)
             }
-            drawMeter(model: model, in: &context, area: area, palette: palette)
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now)
             if let note = captionNote(model: model, kind: kind) {
                 drawCaption(note, in: &context, area: area, viewport: viewport, palette: palette)
             }
@@ -418,6 +435,8 @@ final class StageRenderer {
         now: Double, date: Date
     ) {
         buildClockIfNeeded(area: area, viewport: viewport, date: date)
+        clockDiagnostic = "時計グリフ \(clockGlyphs.count) 字"
+            + (builder.usedFallbackFont ? "（フォント代替あり）" : "（同梱フォント）")
         let ink = color(palette.ink)
         let accent = color(palette.accent)
 
@@ -582,25 +601,117 @@ final class StageRenderer {
 
     // MARK: - Meter and caption
 
-    /// The band meter on the foot of the print area (bandMeter.ts, reduced
-    /// to its standing rules): 24 rules, a third per band, heights from the
-    /// smoothed envelopes.
-    private func drawMeter(model: StageModel, in context: inout GraphicsContext, area: PrintArea, palette: Palette) {
+    /// The stage's visualizer (src/visualizer + bandMeter.ts): the plan
+    /// for this stage (patterns.ts) — the clock and, until a song's
+    /// pattern is chosen, every stage draws `bars`; the plain sheet draws
+    /// `bars-bold`; a song's chosen pattern is drawn where it has a
+    /// renderer and falls back to `bars` where it does not (the Expo
+    /// registry likewise only draws the two foot patterns today). A
+    /// pattern change crossfades over 1200 ms. The three band followers
+    /// (meterFollow over meterTarget at the visualizer gain) are shared
+    /// by both variants; Expo runs one BandMeter per stage mount.
+    private func drawVisualizer(
+        model: StageModel, kind: StageSourceKind,
+        in context: inout GraphicsContext, area: PrintArea, palette: Palette, now: Double
+    ) {
+        let stage: VisualizerStage
+        switch kind {
+        case .idle: stage = .clock
+        case .plain: stage = .sheet
+        case .unsynced: stage = .nameplate
+        case .synced: stage = .synced
+        }
+        let plan = planStageVisualizer(stage: stage, songPattern: model.songPattern) {
+            $0 == .bars || $0 == .barsBold
+        }
+
+        // The followers run once per draw, whichever variant is shown.
+        let dt = meterLastTs.map { now - $0 } ?? 16
+        meterLastTs = now
+        let silence = model.latestBeat.silence ? 1.0 : 0.0
+        meterLow = meterFollow(current: meterLow, target: meterTarget(band: model.envelopeLow, silence: silence), dtMs: dt)
+        meterMid = meterFollow(current: meterMid, target: meterTarget(band: model.envelopeMid, silence: silence), dtMs: dt)
+        meterHigh = meterFollow(current: meterHigh, target: meterTarget(band: model.envelopeHigh, silence: silence), dtMs: dt)
+
+        if plan.key != vizKey {
+            vizLeaving = (key: vizKey, atMs: now)
+            vizKey = plan.key
+        }
+        var rows: [(key: VisualizerKey, fade: Double)] = []
+        if let leaving = vizLeaving {
+            let f = crossfadeIn(now - leaving.atMs)
+            if f >= 1 {
+                vizLeaving = nil
+                rows.append((vizKey, 1))
+            } else {
+                rows.append((leaving.key, 1 - f))
+                rows.append((vizKey, f))
+            }
+        } else {
+            rows.append((vizKey, 1))
+        }
+        for row in rows where row.fade > 0 {
+            drawMeterRow(
+                key: row.key, opacityScale: plan.opacityScale * row.fade,
+                model: model, in: &context, area: area, palette: palette,
+                dtMs: dt, silence: silence, now: now
+            )
+        }
+    }
+
+    /// One meter row at the foot of the print area: the rules, and for
+    /// `bars-bold` the peak ticks and the kick's accent on the low side
+    /// (bandMeter.ts / BandMeter.tsx).
+    private func drawMeterRow(
+        key: VisualizerKey, opacityScale: Double,
+        model: StageModel, in context: inout GraphicsContext,
+        area: PrintArea, palette: Palette,
+        dtMs: Double, silence: Double, now: Double
+    ) {
+        let variant: MeterVariant = key == .barsBold ? .barsBold : .bars
+        let count = meterRuleCount(variant)
         let baseline = area.bottom
-        let count = 24
-        let ruleWidth: Double = 2
-        let gap = (area.width - Double(count) * ruleWidth) / Double(count - 1)
         let ink = color(palette.ink)
-        var c = context
-        c.opacity = 0.5
+        let bold = variant == .barsBold
+        var flash: Double = 0
+        if bold {
+            if meterPeaks.count != count {
+                meterPeaks = [Double](repeating: 0, count: count)
+            }
+            flash = meterKickFlash(
+                pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
+                low: meterLow, silence: silence
+            )
+        }
         for i in 0..<count {
-            let band = i < 8 ? model.envelopeLow : (i < 16 ? model.envelopeMid : model.envelopeHigh)
-            let height = 3 + band * 33
-            let x = area.left + Double(i) * (ruleWidth + gap)
+            let p = count <= 1 ? 0 : Double(i) / Double(count - 1)
+            let shape = meterShape(index: i, count: count)
+            let value = meterBandAt(p, low: meterLow, mid: meterMid, high: meterHigh)
+            let height = meterRuleHeight(value: value, shape: shape)
+            let x = meterRuleX(index: i, count: count, x: area.left, width: area.width)
+            var c = context
+            c.opacity = MeterConstants.opacity * opacityScale
             c.fill(
-                Path(CGRect(x: x, y: baseline - height, width: ruleWidth, height: height)),
+                Path(CGRect(x: x, y: baseline - height, width: MeterConstants.ruleWidth, height: height)),
                 with: .color(ink)
             )
+            if bold {
+                let peak = meterPeakFollow(peak: meterPeaks[i], value: value * shape, dtMs: dtMs)
+                meterPeaks[i] = peak
+                let top = meterPeakTop(peak: peak, baseline: baseline)
+                c.fill(
+                    Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
+                    with: .color(ink)
+                )
+                if flash > 0, meterKickSide(index: i, count: count) {
+                    var lit = context
+                    lit.opacity = MeterConstants.opacity * flash * opacityScale
+                    lit.fill(
+                        Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
+                        with: .color(color(palette.accent))
+                    )
+                }
+            }
         }
     }
 

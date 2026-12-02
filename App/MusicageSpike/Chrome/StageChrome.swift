@@ -119,6 +119,15 @@ struct RecognitionControlsView: View {
                     .foregroundStyle(theme.inkMuted)
                     .frame(maxWidth: 300, alignment: .leading)
             }
+            // Diagnostic only (not part of the Expo chrome): how the last
+            // match attempt ended, so a device report can tell a refused
+            // ShazamKit session from a song that was not found.
+            if model.recognition.message != nil, let diagnostic = model.matchDiagnostic {
+                Text(diagnostic)
+                    .font(chromeFont(weight: .regular, size: 10))
+                    .foregroundStyle(theme.inkMuted.opacity(0.7))
+                    .frame(maxWidth: 300, alignment: .leading)
+            }
             HStack(spacing: 10) {
                 ChromeButton(label: recognizeLabel, primary: true, disabled: recognizeDisabled, theme: theme) {
                     if model.recognition.phase == .listening {

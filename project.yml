@@ -29,6 +29,8 @@ targets:
   MusicageSpike:
     type: application
     platform: iOS
+    entitlements:
+      path: App/MusicageSpike/MusicageSpike.entitlements
     sources:
       - App/MusicageSpike
       # WatchConnectivity payload types, shared with the watch target.
@@ -54,24 +56,35 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        # ShazamKit note: catalog matching needs NO entitlement key. It is an
-        # App Service enabled on the App ID in the developer portal (the Expo
-        # app's com.musicage.app has it on; this app's com.musicage.app.swift
-        # needs the same switch — see SPIKE.md §6). Do not invent an
-        # entitlements file for it.
+        # ShazamKit note: catalog matching needs BOTH switches — the App
+        # Service enabled on the App ID in the developer portal AND the
+        # com.apple.developer.shazamkit entitlement in the app (the file
+        # above, which is what Xcode's ShazamKit capability writes). Without
+        # the entitlement the session is refused (ShazamCore error 102,
+        # "not allowed") and every match fails; an earlier note here claimed
+        # no entitlement was needed, which was wrong — see SPIKE.md §8.8.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 周囲で流れている音楽を聴き取り、曲を認識するためにマイクを使います。音声は保存しません（曲の照合には ShazamKit のフィンガープリントだけを使います）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
 
   # Watch companion (WATCH.md). SwiftUI only — no JS runs on watchOS.
   # Bundle ID must be the iOS bundle ID + ".watchkitapp".
+  # Since the standalone spike (SPIKE.md §8.9) the watch is also an ear:
+  # SHManagedSession (watchOS 10+) records and matches on the wrist, so
+  # this target carries the same ShazamKit entitlement as the iPhone app
+  # (the matching App Service must be enabled on the watch App ID too)
+  # and links MusicageCore for the LRCLIB client and lyric math.
   MusicageWatch:
     type: application
     platform: watchOS
     deploymentTarget: "10.0"
+    entitlements:
+      path: Watch/MusicageWatch.entitlements
     sources:
       - Watch
       - Shared
+    dependencies:
+      - package: MusicageCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp
@@ -79,6 +92,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: MUSICAGE
         INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.musicage.app.swift
+        # SHManagedSession asks for the microphone itself and uses this
+        # text when it does (same wording as the iPhone app).
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 周囲で流れている音楽を聴き取り、曲を認識するためにマイクを使います。音声は保存しません（曲の照合には ShazamKit のフィンガープリントだけを使います）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "4"
 

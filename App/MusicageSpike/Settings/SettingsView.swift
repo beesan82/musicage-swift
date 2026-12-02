@@ -12,6 +12,11 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var settings: SettingsModel
     let theme: ChromeTheme
+    /// The stage model and the renderer's clock diagnostic, for the
+    /// development block's pattern reading (patternReading.ts) and stage
+    /// triage lines. Optional so previews and other callers can omit them.
+    var model: StageModel? = nil
+    var stageDiagnostic: String? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -89,6 +94,25 @@ struct SettingsView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(theme.inkMuted)
                         }
+                    }
+                    if let model {
+                        // The pattern reading (patternReading.ts): why the
+                        // stage's visualizer pattern is what it is.
+                        ForEach(patternReadingLines(model.patternReading), id: \.self) { line in
+                            Text(line)
+                                .font(chromeFont(weight: .regular, size: 12))
+                                .foregroundStyle(theme.inkMuted)
+                        }
+                    }
+                    if let stageDiagnostic {
+                        Text(stageDiagnostic)
+                            .font(chromeFont(weight: .regular, size: 12))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    if let diagnostic = model?.matchDiagnostic {
+                        Text("照合の詳細: \(diagnostic)")
+                            .font(chromeFont(weight: .regular, size: 12))
+                            .foregroundStyle(theme.inkMuted)
                     }
                     ChromeButton(label: "閉じる", theme: theme) { dismiss() }
                 }

@@ -39,8 +39,29 @@ final class StageModel {
     private(set) var micDenied = false
     /// A mic failure that is not a refusal (Expo's 'error' status).
     var micError: Bool { !listening && lastError != nil && !micDenied }
+    /// How the last match attempt ended, in plain diagnostic detail (the
+    /// ShazamKit error's domain and code, a timeout, a dead engine). The
+    /// user-facing words stay the Expo copy in `recognition.message`; this
+    /// line exists so a device report can tell a refused session from a
+    /// song that was not found. Cleared when a new attempt starts.
+    private(set) var matchDiagnostic: String?
     /// The latest raw ear frame, for the ear tab's meters.
     private(set) var frame: EarFrame?
+    /// The visualizer pattern chosen for the current song (the pattern
+    /// selection's verdict, or the pattern book's memory of the track).
+    /// Nil until a song's pattern is known; the stage draws `bars`
+    /// meanwhile (selectPattern.ts / patternStore.ts).
+    private(set) var songPattern: VisualizerKey?
+    /// The acoustic summary the current song's pattern was chosen from;
+    /// nil when the pattern came from the book. For the settings sheet's
+    /// pattern reading (patternReading.ts).
+    private(set) var patternSummary: AcousticSummary?
+    /// The pattern reading for the settings sheet's development block.
+    var patternReading: PatternReading? {
+        songPattern.map {
+            PatternReading(key: $0, version: PatternRules.version, summary: patternSummary)
+        }
+    }
 
     // MARK: Per-frame values (read by the stage's TimelineView, not observed)
 
@@ -68,6 +89,17 @@ final class StageModel {
     @ObservationIgnored private var surgeLastTs: Double?
     @ObservationIgnored private var accentLine = false
     @ObservationIgnored private var lastEnvelopeTs: Double?
+
+    /// The pattern book: patterns remembered per track, in the documents
+    /// directory beside the settings file (patternStore.ts).
+    @ObservationIgnored private let patternBook = PatternBook(store: FilePatternStore(
+        directory: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+    ))
+    /// The pattern observer hearing the current song, and the track it
+    /// hears (selectPattern.ts's usePatternSelection).
+    @ObservationIgnored private var patternObserver: PatternObserver?
+    @ObservationIgnored private var patternWatchTrackId: String?
 
     @ObservationIgnored private var previousSchedule: ScheduledLine?
     @ObservationIgnored private var scheduleLinesToken: [LyricLine]?
@@ -119,9 +151,11 @@ final class StageModel {
                     self.lastError = "マイクの使用が許可されていません。設定アプリで許可してください。"
                     self.micDenied = true
                     self.listening = false
+                    self.controller.setListening(false)
                 case .audioSetupFailed:
                     self.lastError = "音声を開始できませんでした。"
                     self.listening = false
+                    self.controller.setListening(false)
                 case .matchTimeout, .matchFailed, .invalidMatch:
                     break // match errors arrive through the match callbacks
                 }
@@ -132,6 +166,7 @@ final class StageModel {
     func stop() {
         listener.stop()
         listening = false
+        patternObserver = nil
         controller.setListening(false)
         engine.reset()
         profile.reset()
@@ -148,6 +183,7 @@ final class StageModel {
     }
 
     func recognize() {
+        matchDiagnostic = nil
         controller.recognize()
     }
 
@@ -156,9 +192,11 @@ final class StageModel {
     }
 
     private func beginNativeMatch() {
+        matchDiagnostic = nil
         listener.startMatching(
             timeoutMs: 20_000,
             onMatch: { [weak self] match in
+                self?.matchDiagnostic = nil
                 self?.controller.handleMatch(RecognitionMatchInfo(
                     trackId: match.trackId,
                     title: match.title,
@@ -177,6 +215,9 @@ final class StageModel {
                 } else {
                     self.controller.handleMatchError(code: code.rawValue)
                 }
+            },
+            onMatchDiagnostic: { [weak self] detail in
+                self?.matchDiagnostic = detail
             }
         )
     }
@@ -220,6 +261,28 @@ final class StageModel {
         envelopeMid = Self.follow(envelopeMid, toward: Double(frame.mid), dtMs: dt)
         envelopeHigh = Self.follow(envelopeHigh, toward: Double(frame.high), dtMs: dt)
 
+        // The pattern observer hears the confirmed song (its samples are
+        // the beat's, as in usePatternSelection): a verdict is remembered
+        // in the book and becomes the stage's pattern.
+        if let observer = patternObserver, let watchId = patternWatchTrackId {
+            let verdict = observer.push(PatternSample(
+                timestampMs: ts, bpm: next.bpm, confidence: next.confidence,
+                energy: next.energy, low: Double(frame.low), mid: Double(frame.mid),
+                high: Double(frame.high), silence: next.silence
+            ))
+            switch verdict {
+            case .chosen(let key):
+                patternBook.remember(watchId, key)
+                songPattern = key
+                patternSummary = observer.summary()
+                patternObserver = nil
+            case .gaveUp:
+                patternObserver = nil
+            case .observing:
+                break
+            }
+        }
+
         // The surge: the acoustic profile OR the accent line on stage.
         let acoustic = profile.push(EnergySample(
             timestampMs: ts, energy: next.energy, low: Double(frame.low),
@@ -253,6 +316,13 @@ final class StageModel {
         let result = recognition.result
         let track = result?.track
         confirmedTrackId = track?.trackId
+        if track == nil {
+            // No song: no pattern, no observer (the stage draws `bars`).
+            songPattern = nil
+            patternSummary = nil
+            patternObserver = nil
+            patternWatchTrackId = nil
+        }
 
         // The direction of the recognized song. Without lines the rules
         // still give it a palette and texture, drawn from the seed.
@@ -279,6 +349,20 @@ final class StageModel {
             dropAtMs = now
             dropBeat = (latestBeat.nextBeatAtMs ?? 0, latestBeat.periodMs ?? 0, latestBeat.confidence)
             profile.reset()
+            // The song's visualizer pattern: the book's memory if it has
+            // one, otherwise an observer hears the song and chooses
+            // (selectPattern.ts). A re-anchor of the same track does not
+            // restart either.
+            patternSummary = nil
+            if let recalled = patternBook.recall(track.trackId) {
+                songPattern = recalled
+                patternObserver = nil
+                patternWatchTrackId = track.trackId
+            } else {
+                songPattern = nil
+                patternObserver = PatternObserver(seed: "\(track.artist)/\(track.title)")
+                patternWatchTrackId = track.trackId
+            }
             PhoneWatchBridge.shared.sendNowPlaying(WatchNowPlaying(
                 state: "matched", title: track.title, artist: track.artist,
                 lyricLine: currentLineText()
