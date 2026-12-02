@@ -230,3 +230,21 @@
 - パッケージ単体テストは 128 件すべて合格（MusicageCore 119 / MusicageTypeset 4 / MusicageEar 5）。
 - #4〜#8 の失敗と修正：LrclibClient の三項演算子・`return .ケース` の空白落ち（16件→修正）、lyricsRank 条件の書き換え、BeatEngine の static 呼び出し修飾、StageModel の文字列補間、normalizeName の括弧正規表現の移植漏れ（Expo 原典どおりに修正）、StageRenderer の @MainActor 化。
 - 残るは §8.5 の実機確認と G1 判定。
+
+### 8.7 シェル合わせ込み（2026-12-02）
+
+実機に入れた佐事から「Expo 版と UI が違いすぎる」との指摘を受け、舞台の中身（組版・質感・拍）はそのままに、画面のシェルを Expo 版（src/app/MusicageApp.tsx、正本コミット 63e4e68）に合わせた。
+
+- タブバーを撤廃。ルートは舞台（StageView）1 画面のみ。耳・設定・計測はタブから外した。
+- ワードマーク行を追加：左に「MUSICAGE」（12pt・字間5・ink 85%）、右に状態ドット（6px・10px 枠、聴き取り中は塗り、照合中はリング）＋状態ラベル（10pt・字間2.5、「LISTENING」「MATCHING」「LYRICS」「IDLE」「MIC OFF」「MIC ERROR」）。横パディング 24、上 12。色はその曲のパレット（chromeTheme の流儀：inkMuted は ink と背景の 0.45 混合、border は 0.65 混合、surface は背景と ink の 0.06 混合、scrim は背景 60%、pressed は accent 18%）。
+- 下部コントロールスタックを追加（左寄せ・間隔 16・下パディング 18・横パディング 24）：「曲を読み取る」ボタン（照合中は「聴き取り中…」でキャンセル、歌詞取得中は無効）＋「設定」ボタン＋マイク開始／停止ボタン。ボタンは Expo の ChromeButton どおり（最小高 48・横パディング 18・角 14・1pt の罫、主ボタンは accent の罫、12pt 太字・字間 1.5・ink 90%、無効時は 40%）。設定はシートで開く（Expo の SettingsSheet どおり：見出し 15pt・字間 2、自動読み取り行と説明、閉じるボタン）。Swift 版だけの質感・文字サイズ・前後の行の各設定はシート内に残した。
+- 空の舞台をタップすると下部コントロールがフェードで隠れる／出る（Expo の immersive-toggle どおり）。タップ判定は舞台レイヤー（Canvas 側）に置き、ボタンへのタップとは別レイヤーにした。
+- 計測タブを撤廃。字形ラボ／計測は設定シート内の「開発用」ブロックの「計測」行から開く（MeasureSpikeView の内側の NavigationStack は外し、シートのスタックを使う）。
+- Watch の配線は変更なし（PhoneWatchBridge の activate はアプリ起動時、StageModel.start() は舞台の onAppear のまま）。
+
+残る差分（未移植・意図的なもの）：
+- Expo の FixtureControl（開発用フィクスチャ曲の再生）は Swift 側にフィクスチャ再生の仕組みが無いので未移植。
+- Expo の設定シート下部の patternReading（音の見え方の選択の開発用表示）は Swift 側に visualizer pattern の仕組みが無いので、代わりに「計測」への入口を置いた。
+- Expo のマイク状態「requesting」（許可を求めている間）は Swift 側に該当する状態が無く、ボタン無効化もしていない。
+- Toggle の見た目（thumb の色など）は SwiftUI の既定に寄せており、Expo の Switch と完全一致ではない。
+- 細かい見た目（シートの高さ、フェードの速さ、タップの当たり判定）は実機確認待ち。

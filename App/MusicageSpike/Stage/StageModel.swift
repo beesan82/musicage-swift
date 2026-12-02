@@ -34,6 +34,11 @@ final class StageModel {
     /// The track the drop has been seen for; the nameplate waits for it.
     private(set) var confirmedTrackId: String?
     private(set) var lastError: String?
+    /// The mic was refused (Expo's ListeningStatus 'denied'): the status
+    /// word reads MIC OFF until a start is tried again.
+    private(set) var micDenied = false
+    /// A mic failure that is not a refusal (Expo's 'error' status).
+    var micError: Bool { !listening && lastError != nil && !micDenied }
     /// The latest raw ear frame, for the ear tab's meters.
     private(set) var frame: EarFrame?
 
@@ -98,6 +103,7 @@ final class StageModel {
         guard !listening else { return }
         listening = true
         lastError = nil
+        micDenied = false
         heardSound = false
         controller.setListening(true)
         UIApplication.shared.isIdleTimerDisabled = true
@@ -111,6 +117,7 @@ final class StageModel {
                     break // the engine restarts itself when the interruption ends
                 case .microphoneDenied:
                     self.lastError = "マイクの使用が許可されていません。設定アプリで許可してください。"
+                    self.micDenied = true
                     self.listening = false
                 case .audioSetupFailed:
                     self.lastError = "音声を開始できませんでした。"
@@ -142,6 +149,10 @@ final class StageModel {
 
     func recognize() {
         controller.recognize()
+    }
+
+    func cancelRecognition() {
+        controller.cancel()
     }
 
     private func beginNativeMatch() {

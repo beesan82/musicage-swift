@@ -1,20 +1,30 @@
 import MusicageCore
 import SwiftUI
 
-/// The stage: the product's main screen. A full-bleed Canvas (texture
-/// ground, the current lyric line or the idle clock, the band meter, the
-/// caption row) with the nameplate / plain lyric sheet as overlays when
-/// the recognized song has no timed lyrics.
+/// The stage: the product's main screen, and now its only screen
+/// (src/app/MusicageApp.tsx). A full-bleed Canvas (texture ground, the
+/// current lyric line or the idle clock, the band meter, the caption row)
+/// with the nameplate / plain lyric sheet as overlays when the recognized
+/// song has no timed lyrics, the wordmark row at the top, and the
+/// controls stack at the bottom. Tapping the empty stage hides the
+/// bottom controls so the object can sit next to a record with nothing
+/// but the picture and the words.
 struct StageView: View {
     let model: StageModel
     let settings: SettingsModel
 
     @State private var renderer = StageRenderer()
+    @State private var controlsVisible = true
+    @State private var settingsVisible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let theme = chromeTheme(palette: model.direction?.palette ?? .defaultPalette)
         GeometryReader { geo in
             ZStack {
+                // The toggle lives on the stage layer itself, under the
+                // chrome: taps on the controls reach the buttons, taps on
+                // the empty stage reach this.
                 TimelineView(.animation) { timeline in
                     Canvas { context, size in
                         renderer.draw(
@@ -28,11 +38,32 @@ struct StageView: View {
                         )
                     }
                 }
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        controlsVisible.toggle()
+                    }
+                }
                 overlay(size: geo.size, insets: geo.safeAreaInsets)
+                VStack(spacing: 0) {
+                    WordmarkRow(model: model, theme: theme)
+                        .padding(.top, geo.safeAreaInsets.top)
+                    Spacer()
+                    ControlsStackView(model: model, theme: theme) {
+                        settingsVisible = true
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, geo.safeAreaInsets.bottom + 18)
+                    .opacity(controlsVisible ? 1 : 0)
+                    .disabled(!controlsVisible)
+                }
             }
         }
         .ignoresSafeArea()
         .onAppear { model.start() }
+        .sheet(isPresented: $settingsVisible) {
+            SettingsView(settings: settings, theme: theme)
+                .presentationBackground(theme.surface)
+        }
     }
 
     @ViewBuilder

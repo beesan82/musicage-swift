@@ -17,27 +17,27 @@ struct MeasureSpikeView: View {
     private static let logger = Logger(subsystem: "com.musicage.app.swift", category: "measure")
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("開発用") {
-                    NavigationLink("字形ラボ") { GlyphLabView() }
-                }
-                if let loadError {
-                    Text(loadError).foregroundStyle(.red)
-                }
-                ForEach(rows) { row in
-                    MeasureRowView(row: row)
-                }
+        // No NavigationStack of its own: this view is reached through the
+        // settings sheet's stack (SettingsView's NavigationLink).
+        List {
+            Section("開発用") {
+                NavigationLink("字形ラボ") { GlyphLabView() }
             }
-            .font(.system(size: 12, design: .monospaced))
-            .navigationTitle("Core Text 計測")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("ログ") { logAll() }
-                    if !exportJSON.isEmpty {
-                        ShareLink(item: exportJSON) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
+            if let loadError {
+                Text(loadError).foregroundStyle(.red)
+            }
+            ForEach(rows) { row in
+                MeasureRowView(row: row)
+            }
+        }
+        .font(.system(size: 12, design: .monospaced))
+        .navigationTitle("Core Text 計測")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("ログ") { logAll() }
+                if !exportJSON.isEmpty {
+                    ShareLink(item: exportJSON) {
+                        Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
