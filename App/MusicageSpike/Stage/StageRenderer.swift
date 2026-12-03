@@ -55,6 +55,13 @@ final class StageRenderer {
         var anchorMs: Double?
         var isDropLine: Bool
         var seed: Double
+        /// When the line ends on the stage clock: its start plus the next
+        /// line's song-time distance (LyricStage.tsx lineEndsAtMs); nil on
+        /// the last line. Drives the emphasis colour migration.
+        var endsAtMs: Double?
+        /// Each glyph's rank among the emphasized (-1 if not), by order.
+        var emphasisOrders: [Int]
+        var emphasisCount: Int
         /// The neighbours, laid out once with the line (ContextLine.swift);
         /// nil for an xl line, a missing neighbour or a blank one.
         var prev: ContextScene?
@@ -72,6 +79,19 @@ final class StageRenderer {
         var entrance: Entrance
         var exitStartMs: Double
         var seed: Double
+        /// The leaving line's accent flag and emphasis ranks: its
+        /// emphasized glyphs leave in the accent, statically (a leaving
+        /// layer has no line end).
+        var lineAccent: Bool = false
+        var emphasisOrders: [Int] = []
+        var emphasisCount: Int = 0
+        /// Set in a heavy face: the stroke twin leaves with it.
+        var heavy: Bool = false
+        /// Per glyph, by position: drawn in the accent outright (the
+        /// clock's weekday) and its opacity multiplier (the seconds and
+        /// the date). Empty for a lyric line.
+        var glyphAccents: [Bool] = []
+        var alphas: [Double] = []
     }
 
     private var current: LineScene?
@@ -248,8 +268,11 @@ final class StageRenderer {
                 fireAtMs: dropAt, nextBeatAtMs: dropBeat.nextBeatAtMs,
                 periodMs: dropBeat.periodMs, confidence: dropBeat.confidence
             )
+            // The clock's glyphs keep their marks while they scatter
+            // (LyricStage.tsx idleExitByFace: the idle glyphs as set).
             idleExiting = ExitingScene(
-                glyphs: clockGlyphs.map(\.glyph), entrance: .scatter, exitStartMs: head, seed: 1
+                glyphs: clockGlyphs.map(\.glyph), entrance: .scatter, exitStartMs: head, seed: 1,
+                glyphAccents: clockGlyphs.map(\.accent), alphas: clockGlyphs.map(\.alpha)
             )
         }
     }
@@ -306,7 +329,10 @@ final class StageRenderer {
             if let old = current {
                 exiting = ExitingScene(
                     glyphs: old.glyphs, entrance: old.direction.entrance,
-                    exitStartMs: schedule.startedAtMs, seed: old.seed
+                    exitStartMs: schedule.startedAtMs, seed: old.seed,
+                    lineAccent: old.direction.accent,
+                    emphasisOrders: old.emphasisOrders, emphasisCount: old.emphasisCount,
+                    heavy: isHeavyFace(font: old.direction.font, weight: old.direction.weight)
                 )
             }
             // The settings' size scale enters as a wider layout viewport:
@@ -361,16 +387,26 @@ final class StageRenderer {
                 isDropLine = true
                 dropConsumed = true
             }
+            // Lines play in real time, so the next line's song-time
+            // distance from this one is also its stage-time distance.
+            let endsAt: Double? = schedule.index + 1 < lines.count
+                ? schedule.startedAtMs + (lines[schedule.index + 1].startMs - lines[schedule.index].startMs)
+                : nil
+            let ranks = emphasisOrders(scene.glyphs.map(\.emphasized))
             current = LineScene(
                 identity: identity, glyphs: scene.glyphs, direction: lineDirection,
                 bounds: scene.bounds, sizePx: scene.sizePx,
                 startedAtMs: schedule.startedAtMs, anchorMs: anchor,
                 isDropLine: isDropLine, seed: Double(schedule.index + 1),
+                endsAtMs: endsAt, emphasisOrders: ranks.orders, emphasisCount: ranks.count,
                 prev: prevScene, next: nextScene
             )
         }
         guard let scene = current else { return }
         let beat = model.latestBeat
+        // The surge's ink and accent and the ink's body, once per frame
+        // (LyricStage.tsx inkNow / accentNow / body).
+        let inks = StageInks(palette: palette, surge: model.surgeValue)
 
         // The idle clock scattering out under the drop's first line.
         if idleExiting != nil {
@@ -383,7 +419,17 @@ final class StageRenderer {
             let elapsed = now - exiting.exitStartMs
             if duration > 0, elapsed < duration {
                 drawGlyphs(
-                    exiting.glyphs, in: &context, color: color(surgeInk(palette, surge: model.surgeValue)),
+                    exiting.glyphs, in: &context,
+                    fill: { _, glyph in
+                        glyphFill(
+                            inks: inks, withBody: true, glyphAccent: false,
+                            lineAccent: exiting.lineAccent,
+                            emphasisOrder: rank(exiting.emphasisOrders, glyph.index),
+                            emphasisCount: exiting.emphasisCount,
+                            timeMs: now, lineStartedAtMs: exiting.exitStartMs, lineEndsAtMs: nil
+                        )
+                    },
+                    stroke: exiting.heavy ? heavyStroke(model: model, now: now) : nil,
                     input: { glyph in
                         MotionInput(
                             entrance: exiting.entrance, hold: .still, elapsedMs: elapsed,
@@ -421,26 +467,33 @@ final class StageRenderer {
             viewport: viewport, palette: palette, surge: model.surgeValue, bar: beat.bar
         )
 
-        // The surge glow on the emphasized glyphs (at most three).
-        let pulse = Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
-        let amount = glowAmount(pulse: pulse, surge: model.surgeValue, confidence: beat.confidence)
-        if amount > 0, glowEnabled(reducedMotion: reduceMotion) {
-            let emphasized = scene.glyphs.filter(\.emphasized).prefix(glowMaxGlyphs)
-            if !emphasized.isEmpty {
-                context.drawLayer { layer in
-                    layer.addFilter(.blur(radius: glowRadiusPx(amount)))
-                    layer.opacity = glowOpacity(amount)
-                    let accent = color(surgeAccent(palette, surge: model.surgeValue))
-                    for glyph in emphasized {
-                        drawOne(glyph, in: &layer, color: accent, transform: .identity)
-                    }
-                }
-            }
-        }
-
-        let ink = color(surgeInk(palette, surge: model.surgeValue))
         let elapsed = scene.anchorMs.map { now - $0 } ?? (now - scene.startedAtMs)
         let anticipation = scene.anchorMs.map { max(0, $0 - scene.startedAtMs) } ?? 0
+        // The line's motion, shared by its glyphs and their glow so the
+        // glow never detaches during an entrance (GlowLayer.tsx: the same
+        // glyphTransform, emphasized, never reduced, never leaving).
+        let lineInput: (DrawGlyph, Bool) -> MotionInput = { glyph, glow in
+            MotionInput(
+                entrance: scene.isDropLine ? .drop : scene.direction.entrance,
+                hold: scene.direction.hold,
+                elapsedMs: elapsed,
+                glyphIndex: glyph.index, glyphCount: scene.glyphs.count,
+                emphasized: glow || glyph.emphasized, timeMs: now,
+                lastOnsetAtMs: model.lastOnsetAtMs, nextBeatAtMs: beat.nextBeatAtMs ?? 0,
+                periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
+                feel: direction.tempoFeel.factor, bar: beat.bar,
+                confidence: beat.confidence, reducedMotion: glow ? false : reduceMotion,
+                silent: beat.silence, seed: scene.seed,
+                anticipationMs: anticipation
+            )
+        }
+
+        // The surge glow on the emphasized glyphs (at most three), under
+        // the line.
+        drawGlow(
+            scene.glyphs, in: &context, model: model, inks: inks, now: now,
+            reduceMotion: reduceMotion, input: { lineInput($0, true) }
+        )
         // The line on stage stands on a grounding shadow: the ground's
         // own colour, a little below, blurred (LINE_SHADOW_* in the Expo
         // stage). Only this line has it — not the context lines, the
@@ -448,24 +501,57 @@ final class StageRenderer {
         let shadow = color(palette.background).opacity(lineShadowAlpha)
         context.drawLayer { layer in
             layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
+            // An accent line's emphasized glyphs take the accent one after
+            // another across the line (GlyphLayer.tsx emphasis migration).
             drawGlyphs(
-                scene.glyphs, in: &layer, color: ink,
-                input: { glyph in
-                    MotionInput(
-                        entrance: scene.isDropLine ? .drop : scene.direction.entrance,
-                        hold: scene.direction.hold,
-                        elapsedMs: elapsed,
-                        glyphIndex: glyph.index, glyphCount: scene.glyphs.count,
-                        emphasized: glyph.emphasized, timeMs: now,
-                        lastOnsetAtMs: model.lastOnsetAtMs, nextBeatAtMs: beat.nextBeatAtMs ?? 0,
-                        periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
-                        feel: direction.tempoFeel.factor, bar: beat.bar,
-                        confidence: beat.confidence, reducedMotion: reduceMotion,
-                        silent: beat.silence, seed: scene.seed,
-                        anticipationMs: anticipation
+                scene.glyphs, in: &layer,
+                fill: { _, glyph in
+                    glyphFill(
+                        inks: inks, withBody: true, glyphAccent: false,
+                        lineAccent: scene.direction.accent,
+                        emphasisOrder: rank(scene.emphasisOrders, glyph.index),
+                        emphasisCount: scene.emphasisCount,
+                        timeMs: now, lineStartedAtMs: scene.startedAtMs, lineEndsAtMs: scene.endsAtMs
                     )
-                }
+                },
+                // A heavy face swells on beat heads: a stroke twin under
+                // each fill (GlyphLayer.tsx `heavy`).
+                stroke: isHeavyFace(font: scene.direction.font, weight: scene.direction.weight)
+                    ? heavyStroke(model: model, now: now) : nil,
+                input: { lineInput($0, false) }
             )
+        }
+    }
+
+    /// The beat-head glow of a surge (GlowLayer.tsx, spec §5): a blurred
+    /// twin under each of the first three emphasized glyphs, in the
+    /// surge's accent, lit by the beat pulse while the surge lasts. Each
+    /// twin follows its glyph's motion (`input`): its place, turn and
+    /// swell, and its opacity times the glow's. Never under reduced
+    /// motion. Only the emphasized glyphs glow, so a line without
+    /// emphasis (the nameplate's title) draws nothing.
+    private func drawGlow(
+        _ glyphs: [DrawGlyph], in context: inout GraphicsContext, model: StageModel,
+        inks: StageInks, now: Double, reduceMotion: Bool, input: (DrawGlyph) -> MotionInput
+    ) {
+        guard glowEnabled(reducedMotion: reduceMotion) else { return }
+        let glowing = glyphs.filter(\.emphasized).prefix(glowMaxGlyphs)
+        if glowing.isEmpty { return }
+        let pulse = Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
+        let amount = glowAmount(pulse: pulse, surge: model.surgeValue, confidence: model.latestBeat.confidence)
+        if amount <= 0 { return }
+        let accent = color(inks.accent)
+        let radius = glowRadiusPx(amount)
+        for glyph in glowing {
+            let transform = Motion.glyphTransform(input(glyph))
+            let opacity = transform.opacity * glowOpacity(amount)
+            if opacity <= 0 { continue }
+            // One layer per twin (at most three): GlowLayer blurs each Text.
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: radius))
+                layer.opacity = opacity
+                drawOne(glyph, in: &layer, color: accent, transform: transform)
+            }
         }
     }
 
@@ -496,7 +582,8 @@ final class StageRenderer {
                 path: builder.path(file: file, scalar: g.scalar, sizePx: g.sizePx),
                 x: g.x, y: g.y, rotateDeg: g.rotateDeg,
                 pivot: CGPoint(x: g.metrics.advance / 2, y: (g.metrics.ascent + g.metrics.descent) / 2),
-                index: order, count: glyphs.count, emphasized: false
+                index: order, count: glyphs.count, emphasized: false,
+                sizePx: g.sizePx
             )
         }
     }
@@ -630,8 +717,9 @@ final class StageRenderer {
         buildClockIfNeeded(viewport: viewport, date: date, track: track)
         clockDiagnostic = "時計グリフ \(clockGlyphs.count) 字"
             + (builder.usedFallbackFont ? "（フォント代替あり）" : "（同梱フォント）")
-        let ink = color(surgeInk(palette, surge: model.surgeValue))
-        let accent = color(surgeAccent(palette, surge: model.surgeValue))
+        let inks = StageInks(palette: palette, surge: model.surgeValue)
+        let ink = color(inks.ink)
+        let accent = color(inks.accent)
 
         // The clock rises when idle comes on (and again once the drop's
         // scatter has run its course); a ticking second never restarts it.
@@ -644,6 +732,8 @@ final class StageRenderer {
             let elapsed = now - (idleRiseFromMs ?? now)
             // One grounding shadow for the whole clock, not the caption.
             let shadow = color(palette.background).opacity(lineShadowAlpha)
+            // The clock's glyphs take the ink's body; the weekday the
+            // accent body (GlyphLayer.tsx, idle glyph marks).
             context.drawLayer { layer in
                 layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
                 for clockGlyph in clockGlyphs {
@@ -656,7 +746,10 @@ final class StageRenderer {
                     if opacity <= 0 { continue }
                     var c = layer
                     c.opacity = opacity
-                    drawOne(clockGlyph.glyph, in: &c, color: clockGlyph.accent ? accent : ink, transform: transform)
+                    let fill = clockGlyph.accent
+                        ? GlyphFill(color: inks.accent, body: inks.accentBody)
+                        : GlyphFill(color: inks.ink, body: inks.inkBody)
+                    drawOne(clockGlyph.glyph, in: &c, shading: shading(fill, for: clockGlyph.glyph), transform: transform)
                 }
             }
         }
@@ -712,7 +805,8 @@ final class StageRenderer {
                     path: builder.path(file: file, scalar: g.scalar, sizePx: g.sizePx),
                     x: g.x, y: g.y, rotateDeg: 0,
                     pivot: CGPoint(x: m.advance / 2, y: (m.ascent + m.descent) / 2),
-                    index: g.index, count: composition.glyphs.count, emphasized: false
+                    index: g.index, count: composition.glyphs.count, emphasized: false,
+                    sizePx: g.sizePx
                 ),
                 accent: g.accent,
                 alpha: g.alpha
@@ -733,8 +827,26 @@ final class StageRenderer {
         let duration = Motion.exitDurationMs(.scatter, glyphCount: idleExiting.glyphs.count, periodMs: beat.periodMs ?? 0)
         let elapsed = now - idleExiting.exitStartMs
         if elapsed < duration {
+            // Like every glyph layer, in the surge's ink with the ink's
+            // body; the weekday keeps the accent and the seconds and the
+            // date their alpha.
+            let inks = StageInks(palette: palette, surge: model.surgeValue)
             drawGlyphs(
-                idleExiting.glyphs, in: &context, color: color(palette.ink),
+                idleExiting.glyphs, in: &context,
+                // The marks are by position: a clock glyph's `index` is not
+                // (the date counts from 0 again).
+                fill: { position, _ in
+                    let marked = idleExiting.glyphAccents.indices.contains(position)
+                        && idleExiting.glyphAccents[position]
+                    return glyphFill(
+                        inks: inks, withBody: true, glyphAccent: marked, lineAccent: false,
+                        emphasisOrder: -1, emphasisCount: 0,
+                        timeMs: now, lineStartedAtMs: idleExiting.exitStartMs, lineEndsAtMs: nil
+                    )
+                },
+                alpha: { position, _ in
+                    idleExiting.alphas.indices.contains(position) ? idleExiting.alphas[position] : 1
+                },
                 input: { glyph in
                     MotionInput(
                         entrance: .scatter, elapsedMs: elapsed,
@@ -913,8 +1025,9 @@ final class StageRenderer {
             return
         }
         let beat = model.latestBeat
-        let ink = color(surgeInk(palette, surge: model.surgeValue))
-        let accent = color(surgeAccent(palette, surge: model.surgeValue))
+        let inks = StageInks(palette: palette, surge: model.surgeValue)
+        let ink = color(inks.ink)
+        let accent = color(inks.accent)
         let feel = model.direction?.tempoFeel.factor ?? 1
         let elapsed = now - plate.startedAtMs
 
@@ -934,24 +1047,41 @@ final class StageRenderer {
         // The title, as the line on stage.
         let titleElapsed = plate.anchorMs.map { now - $0 } ?? elapsed
         let anticipation = plate.anchorMs.map { max(0, $0 - plate.startedAtMs) } ?? 0
+        // A local copy: the closure below is stored, so it may not read
+        // the renderer's own property without `self`.
+        let seed = plateSeed
+        let titleInput: (DrawGlyph, Bool) -> MotionInput = { glyph, glow in
+            MotionInput(
+                entrance: plate.isDropLine ? .drop : plate.titleDirection.entrance,
+                hold: plate.titleDirection.hold,
+                elapsedMs: titleElapsed,
+                glyphIndex: glyph.index, glyphCount: plate.titleGlyphs.count,
+                emphasized: glow || glyph.emphasized,
+                timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs,
+                nextBeatAtMs: beat.nextBeatAtMs ?? 0, periodMs: beat.periodMs ?? 0,
+                low: model.envelopeLow, feel: feel, bar: beat.bar,
+                confidence: beat.confidence, reducedMotion: glow ? false : reduceMotion,
+                silent: beat.silence, seed: seed, anticipationMs: anticipation
+            )
+        }
+        // The title's glow: LyricStage.tsx mounts the GlowLayer for the
+        // line on stage, the title included. The title has no emphasis
+        // (nameplate.ts / plainSheet.ts `emphasis: []`), so in Expo, as
+        // here, nothing glows; the call keeps the two stages alike.
+        drawGlow(
+            plate.titleGlyphs, in: &context, model: model, inks: inks, now: now,
+            reduceMotion: reduceMotion, input: { titleInput($0, true) }
+        )
         let shadow = color(palette.background).opacity(lineShadowAlpha)
         context.drawLayer { layer in
             layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
             drawGlyphs(
-                plate.titleGlyphs, in: &layer, color: ink,
-                input: { glyph in
-                    MotionInput(
-                        entrance: plate.isDropLine ? .drop : plate.titleDirection.entrance,
-                        hold: plate.titleDirection.hold,
-                        elapsedMs: titleElapsed,
-                        glyphIndex: glyph.index, glyphCount: plate.titleGlyphs.count,
-                        timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs,
-                        nextBeatAtMs: beat.nextBeatAtMs ?? 0, periodMs: beat.periodMs ?? 0,
-                        low: model.envelopeLow, feel: feel, bar: beat.bar,
-                        confidence: beat.confidence, reducedMotion: reduceMotion,
-                        silent: beat.silence, seed: plateSeed, anticipationMs: anticipation
-                    )
-                }
+                plate.titleGlyphs, in: &layer,
+                fill: { _, _ in GlyphFill(color: inks.ink, body: inks.inkBody) },
+                // The title is the line on stage: heavy in a heavy face.
+                stroke: isHeavyFace(font: plate.titleDirection.font, weight: plate.titleDirection.weight)
+                    ? heavyStroke(model: model, now: now) : nil,
+                input: { titleInput($0, false) }
             )
         }
 
@@ -1075,38 +1205,96 @@ final class StageRenderer {
 
     // MARK: - Glyph drawing
 
+    /// Draws a layer of glyphs, each with its motion and its fill
+    /// (GlyphLayer.tsx). `fill` and `alpha` get the glyph's position in
+    /// `glyphs` and the glyph; `alpha` multiplies the motion's opacity
+    /// (the idle clock's seconds and date).
     private func drawGlyphs(
         _ glyphs: [DrawGlyph],
         in context: inout GraphicsContext,
-        color: Color,
+        fill: (Int, DrawGlyph) -> GlyphFill,
+        alpha: (Int, DrawGlyph) -> Double = { _, _ in 1 },
+        stroke: ((DrawGlyph) -> Double)? = nil,
         input: (DrawGlyph) -> MotionInput
     ) {
-        for glyph in glyphs {
+        for (position, glyph) in glyphs.enumerated() {
             let transform = Motion.glyphTransform(input(glyph))
-            if transform.opacity <= 0 { continue }
+            let opacity = transform.opacity * alpha(position, glyph)
+            if opacity <= 0 { continue }
             var c = context
-            c.opacity = transform.opacity
-            drawOne(glyph, in: &c, color: color, transform: transform)
+            c.opacity = opacity
+            drawOne(
+                glyph, in: &c, shading: shading(fill(position, glyph), for: glyph),
+                transform: transform, strokeWidth: stroke?(glyph)
+            )
         }
     }
 
+    /// The stroke twin's width for a glyph of a heavy line at this frame
+    /// (GlyphLayer.tsx strokeWidth): it rides the beat's low band.
+    private func heavyStroke(model: StageModel, now: Double) -> (DrawGlyph) -> Double {
+        let pulse = Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
+        let low = model.envelopeLow
+        let confidence = model.latestBeat.confidence
+        return { glyph in
+            heavyStrokeWidth(sizePx: glyph.sizePx, pulse: pulse, low: low, confidence: confidence)
+        }
+    }
+
+    /// A glyph's rank among its line's emphasized glyphs; -1 when it is
+    /// not emphasized (or the ranks are missing).
+    private func rank(_ orders: [Int], _ index: Int) -> Int {
+        orders.indices.contains(index) ? orders[index] : -1
+    }
+
+    /// A glyph's fill as a shading: the body gradient when it has one,
+    /// from the glyph's top (bodyTop sizes above the baseline) to its foot
+    /// (bodyFoot below), in the glyph's own coordinates so it turns and
+    /// scales with the glyph (GlyphLayer.tsx LinearGradient start / end).
+    /// Outside that span the end colours extend, like Skia's clamp.
+    private func shading(_ fill: GlyphFill, for glyph: DrawGlyph) -> GraphicsContext.Shading {
+        guard let body = fill.body, body.count == 2, glyph.sizePx > 0 else {
+            return .color(color(fill.color))
+        }
+        return .linearGradient(
+            Gradient(colors: [color(body[0]), color(body[1])]),
+            startPoint: CGPoint(x: 0, y: glyph.sizePx * bodyTop),
+            endPoint: CGPoint(x: 0, y: glyph.sizePx * bodyFoot)
+        )
+    }
+
     private func drawOne(_ glyph: DrawGlyph, in context: inout GraphicsContext, color: Color, transform: GlyphTransform) {
+        drawOne(glyph, in: &context, shading: .color(color), transform: transform)
+    }
+
+    /// One glyph at its place and motion. With `strokeWidth` (a heavy
+    /// line) a stroke twin in the same shading is drawn under the fill;
+    /// a width of 0 is a hairline, as Skia draws it.
+    private func drawOne(
+        _ glyph: DrawGlyph, in context: inout GraphicsContext, shading: GraphicsContext.Shading,
+        transform: GlyphTransform, strokeWidth: Double? = nil
+    ) {
+        // GlyphLayer.tsx's Group: translate (dx, dy), rotate (the glyph's
+        // own turn plus the motion's), scale, all about the origin
+        // (glyph.x, glyph.y) — the glyph's baseline origin, not its centre.
+        // Every motion turns and swells about it: the beat's swell (pulse,
+        // breathe), the landing crouch, print's press, scatter's turn, and
+        // the exits derived from them. `glyph.pivot` is no longer read here.
         var c = context
         c.translateBy(x: glyph.x + transform.dx, y: glyph.y + transform.dy)
-        if glyph.rotateDeg != 0 {
-            c.rotate(by: .degrees(glyph.rotateDeg))
-        }
-        if transform.rotateDeg != 0 {
-            c.translateBy(x: glyph.pivot.x, y: glyph.pivot.y)
-            c.rotate(by: .degrees(transform.rotateDeg))
-            c.translateBy(x: -glyph.pivot.x, y: -glyph.pivot.y)
+        let turnDeg = glyph.rotateDeg + transform.rotateDeg
+        if turnDeg != 0 {
+            c.rotate(by: .degrees(turnDeg))
         }
         if transform.scale != 1 {
-            c.translateBy(x: glyph.pivot.x, y: glyph.pivot.y)
             c.scaleBy(x: transform.scale, y: transform.scale)
-            c.translateBy(x: -glyph.pivot.x, y: -glyph.pivot.y)
         }
-        c.fill(glyph.path, with: .color(color))
+        if let strokeWidth {
+            // One device pixel in the glyph's (scaled) coordinates.
+            let hairline = 1 / (max(1, Double(c.environment.displayScale)) * max(transform.scale, 0.001))
+            c.stroke(glyph.path, with: shading, lineWidth: strokeWidth > 0 ? strokeWidth : hairline)
+        }
+        c.fill(glyph.path, with: shading)
     }
 
     private func color(_ hex: String) -> Color {

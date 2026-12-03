@@ -100,12 +100,12 @@ public func paletteFamilyKeyFor(_ palette: Palette) -> PaletteFamilyKey? {
     }?.key
 }
 
-private func hexToRgb255(_ hex: String) -> (Int, Int, Int) {
+func hexToRgb255(_ hex: String) -> (Int, Int, Int) {
     let n = Int(hex.dropFirst().prefix(6), radix: 16) ?? 0
     return ((n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff)
 }
 
-private func rgb255ToHex(_ rgb: [Double]) -> String {
+func rgb255ToHex(_ rgb: [Double]) -> String {
     let parts = rgb.map { v -> String in
         let clamped = Int(min(255, max(0, v)).rounded())
         let s = String(clamped, radix: 16)

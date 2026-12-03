@@ -64,11 +64,17 @@ struct DrawGlyph {
     let x: Double
     let y: Double
     let rotateDeg: Double
-    /// Scale pivot in the glyph's own coordinates (centre of its advance x ascent-descent box).
+    /// Scale pivot in the glyph's own coordinates (centre of its advance x
+    /// ascent-descent box). Only the glyph spike reads it; the stage turns
+    /// and scales about the baseline origin, as the Expo stage does.
     let pivot: CGPoint
     let index: Int
     let count: Int
     let emphasized: Bool
+    /// The glyph's size in px (PlacedGlyph.sizePx): the stage's body
+    /// gradient runs over it (bodyTop...bodyFoot glyph sizes from the
+    /// baseline). 0 where nothing reads it (the glyph spike).
+    var sizePx: Double = 0
 }
 
 struct GlyphScene {

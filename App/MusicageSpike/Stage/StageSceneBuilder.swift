@@ -60,7 +60,8 @@ final class StageSceneBuilder {
                 pivot: CGPoint(x: g.metrics.advance / 2, y: (g.metrics.ascent + g.metrics.descent) / 2),
                 index: order,
                 count: layout.glyphs.count,
-                emphasized: layout.emphasized.contains(g.index)
+                emphasized: layout.emphasized.contains(g.index),
+                sizePx: g.sizePx
             )
         }
     }

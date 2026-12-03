@@ -13,18 +13,21 @@ public func surgeHighHex(_ palette: Palette) -> String {
     palette.accentHigh ?? palette.accent
 }
 
+// Every mix below is surgeColors.ts's interpolateColor: gamma 2.2
+// (ColorMix.swift), not the palette's sRGB mixHex.
+
 /// The ink at surge strength `surge`: the palette's ink, with at most
 /// inkTintMax of the high accent mixed in. Outside a surge the palette's
 /// own string, untouched.
 public func surgeInk(_ palette: Palette, surge: Double) -> String {
     if surge <= 0 { return palette.ink }
-    return mixHex(palette.ink, surgeHighHex(palette), BeatEngine.clamp01(surge) * inkTintMax)
+    return interpolateColorGamma(BeatEngine.clamp01(surge) * inkTintMax, from: palette.ink, to: surgeHighHex(palette))
 }
 
 /// The accent at surge strength `surge`: from the accent to the high accent.
 public func surgeAccent(_ palette: Palette, surge: Double) -> String {
     if surge <= 0 { return palette.accent }
-    return mixHex(palette.accent, surgeHighHex(palette), BeatEngine.clamp01(surge))
+    return interpolateColorGamma(BeatEngine.clamp01(surge), from: palette.accent, to: surgeHighHex(palette))
 }
 
 /// The ink of a context line: the ink mixed toward the lamp colour (its
@@ -32,7 +35,7 @@ public func surgeAccent(_ palette: Palette, surge: Double) -> String {
 public let contextInkLight: Double = 0.3
 
 public func contextInk(ink: String, light: String) -> String {
-    mixHex(ink, light, contextInkLight)
+    interpolateColorGamma(contextInkLight, from: ink, to: light)
 }
 
 /// Blur radius of the beat-head glow at full surge on a fresh beat head.
