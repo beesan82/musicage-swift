@@ -34,21 +34,34 @@ final class TextureDriver {
     private var light: Rgb01?
     private var lastDate: Date?
 
-    func shader(kind: TextureKind, size: CGSize, date: Date, uniforms u: TextureUniforms) -> Shader {
+    /// `reducedMotion`: the lamp is held at `reducedMotionLamp` and the
+    /// focus and the two colours jump to their targets instead of
+    /// following them (TextureBackground.tsx under reduced motion).
+    func shader(
+        kind: TextureKind, size: CGSize, date: Date, uniforms u: TextureUniforms,
+        reducedMotion: Bool = false
+    ) -> Shader {
         let dtMs = lastDate.map { date.timeIntervalSince($0) * 1000 } ?? 0
         lastDate = date
-        lamp = SurfaceModel.followToward(
-            current: lamp,
-            target: SurfaceModel.lampTarget(silence: u.silence, energy: u.energy),
-            dtMs: dtMs,
-            tauMs: SurfaceModel.lampTauMs
-        )
-        focus = UvPoint(
-            x: SurfaceModel.followToward(current: focus.x, target: u.focus.x, dtMs: dtMs, tauMs: SurfaceModel.focusTauMs),
-            y: SurfaceModel.followToward(current: focus.y, target: u.focus.y, dtMs: dtMs, tauMs: SurfaceModel.focusTauMs)
-        )
-        background = followColor(background ?? u.background, toward: u.background, dtMs: dtMs)
-        light = followColor(light ?? u.light, toward: u.light, dtMs: dtMs)
+        if reducedMotion {
+            lamp = reducedMotionLamp
+            focus = u.focus
+            background = u.background
+            light = u.light
+        } else {
+            lamp = SurfaceModel.followToward(
+                current: lamp,
+                target: SurfaceModel.lampTarget(silence: u.silence, energy: u.energy),
+                dtMs: dtMs,
+                tauMs: SurfaceModel.lampTauMs
+            )
+            focus = UvPoint(
+                x: SurfaceModel.followToward(current: focus.x, target: u.focus.x, dtMs: dtMs, tauMs: SurfaceModel.focusTauMs),
+                y: SurfaceModel.followToward(current: focus.y, target: u.focus.y, dtMs: dtMs, tauMs: SurfaceModel.focusTauMs)
+            )
+            background = followColor(background ?? u.background, toward: u.background, dtMs: dtMs)
+            light = followColor(light ?? u.light, toward: u.light, dtMs: dtMs)
+        }
         let bg = background ?? u.background
         let li = light ?? u.light
         let focusPoint = CGPoint(x: focus.x, y: focus.y)

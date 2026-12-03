@@ -9,6 +9,10 @@ import Foundation
 // When the Expo copy changes, re-check this file (swift-migration-study §5.2).
 
 /// One 20 ms analysis frame. Levels are already mapped to 0...1.
+/// `hostTimeSeconds` is the frame's end on whatever mach clock the caller's
+/// `bufferStartHostTime` was on; EarListener passes MonotonicClock ticks
+/// (the continuous clock), so in the app it is comparable with
+/// MonotonicClock.nowMs() / 1000.
 public struct EarFrame: Equatable {
   public let hostTimeSeconds: Double
   public let rms: Float

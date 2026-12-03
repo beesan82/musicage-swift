@@ -48,14 +48,17 @@ final class StageSceneBuilder {
 
     /// DrawGlyphs for an already laid-out line.
     func drawGlyphs(layout: StageLayout.LineLayout, file: String) -> [DrawGlyph] {
-        layout.glyphs.map { g in
+        // `index` is the glyph's order among the placed glyphs, not its
+        // code-point index (GlyphLayer.tsx `order`): spaces are not placed,
+        // so the motion's stagger must not count them.
+        layout.glyphs.enumerated().map { order, g in
             DrawGlyph(
                 path: path(file: file, scalar: g.scalar, sizePx: g.sizePx),
                 x: g.x,
                 y: g.y,
                 rotateDeg: g.rotateDeg,
                 pivot: CGPoint(x: g.metrics.advance / 2, y: (g.metrics.ascent + g.metrics.descent) / 2),
-                index: g.index,
+                index: order,
                 count: layout.glyphs.count,
                 emphasized: layout.emphasized.contains(g.index)
             )

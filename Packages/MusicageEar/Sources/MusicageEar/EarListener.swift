@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import Foundation
+import MusicageCore
 import ShazamKit
 
 /// The microphone side of the Expo app's ExpoMusicageEarModule.swift
@@ -17,6 +18,13 @@ import ShazamKit
 ///
 /// Removed: ExpoModulesCore (Module, definition(), sendEvent, Promise) in
 /// favour of callbacks; `now()`.
+///
+/// Changed from the Expo module: the clock. The module stamped matches
+/// with ProcessInfo.systemUptime and frames with the buffer's hostTime
+/// (both mach_absolute_time, which stops while the device sleeps). Here
+/// both are on MonotonicClock (MusicageCore), the continuous clock the
+/// lyric anchor math runs on: matches are stamped from it directly and
+/// frame stamps are shifted onto it in the tap.
 ///
 /// Callbacks run on `callbackQueue` (main by default). As in the Expo module,
 /// no audio samples leave this class: only EarFrame / EarMatch values and
@@ -200,7 +208,13 @@ public final class EarListener {
         }
         guard let channels = pcm.floatChannelData else { return }
         let frameCount = Int(pcm.frameLength)
-        let hostTime = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
+        // The buffer's hostTime is mach_absolute_time, which stops while
+        // the device sleeps. Every stamp the app compares (anchors, the
+        // scheduler's now, beat heads) is on MonotonicClock, so the frame
+        // stamps are moved onto that basis here, before the analyzer
+        // turns them into seconds.
+        let absoluteHostTime = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
+        let hostTime = MonotonicClock.continuousTicks(fromAbsoluteTicks: absoluteHostTime)
         analyzer.push(channels[0], count: frameCount, bufferStartHostTime: hostTime) { frame in
           guard let onFrame else { return }
           callbackQueue.async { onFrame(frame) }
@@ -322,7 +336,7 @@ public final class EarListener {
   /// the match there, then hops to controlQueue, as in the Expo module.
   func sessionDidFind(_ match: SHMatch, in shazam: SHSession) {
     let sessionId = ObjectIdentifier(shazam)
-    let matchedAtNativeMs = ProcessInfo.processInfo.systemUptime * 1_000
+    let matchedAtNativeMs = MonotonicClock.nowMs()
 
     guard let item = match.mediaItems.first else {
       controlQueue.async { self.finishInvalidMatch(sessionId: sessionId) }

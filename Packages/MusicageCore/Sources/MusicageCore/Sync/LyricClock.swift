@@ -4,6 +4,13 @@ import Foundation
 // clock is an anchor (a song position at a monotonic instant) plus elapsed
 // time. Nothing corrects the drift between recognitions; a re-recognition
 // is the only re-anchor, exactly as in the original.
+//
+// Every stamp fed into this math is a MonotonicClock millisecond (see
+// MonotonicClock.swift): the continuous monotonic clock, which keeps
+// counting while the device sleeps. Stamping from systemUptime instead
+// freezes the elapsed time at every sleep and the position falls behind
+// for good. Repeated observations are folded into an anchor by
+// LyricFollower, which owns the re-anchor rules.
 
 public struct LyricAnchor: Equatable, Sendable {
     public var offsetMs: Double

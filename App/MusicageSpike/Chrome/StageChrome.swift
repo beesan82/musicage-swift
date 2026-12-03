@@ -70,11 +70,13 @@ struct WordmarkRow: View {
             Spacer()
             HStack(spacing: 6) {
                 StatusDot(
-                    mark: statusMark(listening: model.listening, phase: model.recognition.phase),
+                    // While the ear is still starting (Expo's 'requesting')
+                    // the mark is hollow and the word is IDLE.
+                    mark: statusMark(listening: model.hearing, phase: model.recognition.phase),
                     theme: theme
                 )
                 Text(statusLabel(
-                    listening: model.listening,
+                    listening: model.hearing,
                     phase: model.recognition.phase,
                     micDenied: model.micDenied,
                     micError: model.micError
@@ -90,17 +92,24 @@ struct WordmarkRow: View {
 }
 
 /// The bottom controls (src/components/RecognitionControls.tsx +
-/// src/components/ListeningControls.tsx): the recognize button and the
-/// settings button, then the microphone button. Left-aligned, 16pt gap.
+/// src/components/ListeningControls.tsx), without the Expo chrome's two
+/// action buttons (the owner's design, 2026-12-02: opening the app is
+/// asking it to listen and read the song, so there is no recognize
+/// button and no mic stop button). What stays: the recognition status
+/// and failure lines, the settings button, and the mic's refusal / error
+/// line with a retry. Left-aligned, 16pt gap.
 struct ControlsStackView: View {
     let model: StageModel
     let theme: ChromeTheme
+    /// A touch on a control: the stage restarts the controls' hold time
+    /// (useTransientControls.ts `keep`).
+    let onTouch: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            RecognitionControlsView(model: model, theme: theme, onOpenSettings: onOpenSettings)
-            ListeningControlsView(model: model, theme: theme)
+            RecognitionControlsView(model: model, theme: theme, onTouch: onTouch, onOpenSettings: onOpenSettings)
+            ListeningControlsView(model: model, theme: theme, onTouch: onTouch)
         }
     }
 }
@@ -108,11 +117,24 @@ struct ControlsStackView: View {
 struct RecognitionControlsView: View {
     let model: StageModel
     let theme: ChromeTheme
+    let onTouch: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = model.recognition.message {
+            // What the app is doing right now, in the words the old
+            // button carried while it was busy.
+            if let progress = progressLabel {
+                Text(progress)
+                    .font(chromeFont(weight: .regular, size: 13))
+                    .lineSpacing(7)
+                    .foregroundStyle(theme.ink.opacity(0.9))
+                    .frame(maxWidth: 300, alignment: .leading)
+            }
+            // How the last attempt failed (the Expo copy). It stays up
+            // while the automatic retry runs and goes when a song is
+            // matched.
+            if let message = failureText {
                 Text(message)
                     .font(chromeFont(weight: .regular, size: 13))
                     .lineSpacing(7)
@@ -122,51 +144,39 @@ struct RecognitionControlsView: View {
             // Diagnostic only (not part of the Expo chrome): how the last
             // match attempt ended, so a device report can tell a refused
             // ShazamKit session from a song that was not found.
-            if model.recognition.message != nil, let diagnostic = model.matchDiagnostic {
+            if failureText != nil, let diagnostic = model.matchDiagnostic {
                 Text(diagnostic)
                     .font(chromeFont(weight: .regular, size: 10))
                     .foregroundStyle(theme.inkMuted.opacity(0.7))
                     .frame(maxWidth: 300, alignment: .leading)
             }
-            HStack(spacing: 10) {
-                ChromeButton(label: recognizeLabel, primary: true, disabled: recognizeDisabled, theme: theme) {
-                    if model.recognition.phase == .listening {
-                        model.cancelRecognition()
-                    } else {
-                        model.recognize()
-                    }
-                }
-                ChromeButton(label: "設定", theme: theme, action: onOpenSettings)
+            ChromeButton(label: "設定", theme: theme) {
+                onTouch()
+                onOpenSettings()
             }
         }
     }
 
-    private var recognizeLabel: String {
+    private var progressLabel: String? {
         switch model.recognition.phase {
         case .listening:
             return "聴き取り中…"
         case .resolvingLyrics:
             return "歌詞を探しています…"
-        case .unavailable:
-            return "曲を読み取る"
-        case .error:
-            return "もう一度読み取る"
-        case .idle:
-            let retries = model.recognition.result == .notRecognized
-                || model.recognition.message != nil
-            return retries ? "もう一度読み取る" : "曲を読み取る"
+        case .idle, .error, .unavailable:
+            return nil
         }
     }
 
-    private var recognizeDisabled: Bool {
-        model.recognition.phase == .resolvingLyrics
-            || model.recognition.phase == .unavailable
+    private var failureText: String? {
+        model.recognition.message ?? model.failureMessage
     }
 }
 
 struct ListeningControlsView: View {
     let model: StageModel
     let theme: ChromeTheme
+    let onTouch: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -183,19 +193,14 @@ struct ListeningControlsView: View {
                     .foregroundStyle(theme.inkMuted)
                     .frame(maxWidth: 280, alignment: .leading)
             }
-            ChromeButton(label: micLabel, theme: theme) {
-                if model.listening {
-                    model.stop()
-                } else {
+            // No stop control: an open app listens. The one button left is
+            // the way back after the mic was refused or failed to start.
+            if model.micDenied || model.micError {
+                ChromeButton(label: "マイクをもう一度試す", theme: theme) {
+                    onTouch()
                     model.start()
                 }
             }
         }
-    }
-
-    private var micLabel: String {
-        if model.listening { return "マイクを止める" }
-        if model.micDenied { return "マイクをもう一度試す" }
-        return "マイクを開始する"
     }
 }

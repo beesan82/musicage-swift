@@ -61,6 +61,16 @@ public func scheduleLine(
     )
 }
 
+/// How long after the last line's start the lyrics count as over (Expo
+/// design spec §10.1, lineScheduler.ts on feat/auto-follow-sync): from here
+/// a short gap followed by sound reads as the next song.
+public let lastLineTailMs: Double = 8_000
+
+public func isPastLastLine(lines: [LyricLine], positionMs: Double) -> Bool {
+    guard let last = lines.last else { return false }
+    return positionMs > last.startMs + lastLineTailMs
+}
+
 public func isPastOutro(lines: [LyricLine], positionMs: Double) -> Bool {
     guard let last = lines.last else { return false }
     return positionMs > last.startMs + outroMs

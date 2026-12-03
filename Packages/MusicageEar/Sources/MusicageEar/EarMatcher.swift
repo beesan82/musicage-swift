@@ -11,8 +11,10 @@ public struct EarMatch: Equatable, Sendable {
   public var title: String
   public var artist: String
   public var artworkURL: URL?
-  /// ProcessInfo.systemUptime in ms, taken on the callback thread when the
-  /// match arrived (the Expo module's matchedAtNativeMs).
+  /// MonotonicClock ms (the continuous monotonic clock — it keeps
+  /// counting while the device sleeps), taken on the callback thread
+  /// when the match arrived (the Expo module's matchedAtNativeMs, on
+  /// this app's one clock basis: see MonotonicClock in MusicageCore).
   public var matchedAtNativeMs: Double
   /// Where in the track the match points (predicted current offset).
   public var currentOffsetMs: Double

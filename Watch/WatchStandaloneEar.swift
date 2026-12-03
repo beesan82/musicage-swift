@@ -17,24 +17,47 @@ import ShazamKit
 /// - Results come from the `results` async sequence (continuous mode);
 ///   `cancel()` stops recording and ends the sequence. A `.noMatch` is a
 ///   transient miss — keep listening, exactly as the phone ear treats a
-///   nil-error didNotFind. The 20 s cap mirrors the phone's match timeout:
-///   when it fires we cancel, the sequence ends, and the run lands on
-///   `.noMatch`.
+///   nil-error didNotFind. The 20 s cap mirrors the phone's match timeout
+///   and applies to the first match only: when it fires with no song
+///   found we cancel, the sequence ends, and the run lands on `.noMatch`.
 /// - The match's media item is read exactly as the phone's EarListener
 ///   reads it (shazamID / title / artist / predictedCurrentMatchOffset,
-///   falling back to matchOffset), and the offset anchors a LyricClock so
-///   the displayed line advances with the song.
+///   falling back to matchOffset).
 ///
-/// Foreground only, by design: watchOS suspends the app when the wrist
-/// drops, the session stops, and the last state simply stays on screen —
-/// the same hold-last-state behaviour the companion display already has.
+/// Following the line (SPIKE.md §8.10, the "line stops advancing" report):
+/// - The session is NOT cancelled at the first match. It stays in
+///   continuous mode and every later match is one more observation for
+///   the LyricFollower rules (LyricFollowSession in MusicageCore): the
+///   same track re-anchors the clock when the heard position disagrees
+///   with the estimate by the threshold or more (forwards or backwards),
+///   smaller disagreements are ignored, and a different track replaces
+///   the song (new nameplate, new lyrics lookup).
+/// - The position is never advanced by a timer. `window(nowMs:)` computes
+///   it from the anchor and MonotonicClock at the moment the face is
+///   drawn (the view's TimelineView asks), so time the app did not run —
+///   a dropped wrist, a suspended app, a slept device — is simply part of
+///   the elapsed time and the face lands on the right line when it is
+///   drawn again. MonotonicClock is the continuous clock: it counts the
+///   slept time, which ProcessInfo.systemUptime (the previous basis) did
+///   not.
+///
+/// No button (the owner's design, 2026-12-02: an open app is already
+/// listening). The view reports whether the app is on screen through
+/// `setActive`; while it is and no session is running, one is opened —
+/// at once the first time, and `unconfirmedRetryDelayMs` after a session
+/// that ended on its own (nothing matched within the cap, or an error).
+/// The rule is `autoListenWaitMs` in MusicageCore. Leaving the screen
+/// (the scene going to the background) closes the session and keeps the
+/// held song, which goes on being followed by the clock; coming back
+/// opens a new session whose first match re-anchors it by the follower's
+/// rules. There is no stop control.
 @MainActor
 @Observable
 final class WatchStandaloneEar {
     enum Phase: Equatable {
-        /// Nothing standalone is running or held; the phone's companion
-        /// display is the face.
+        /// Before the app has been on screen for the first time.
         case idle
+        /// Listening with no song held yet.
         case listening
         /// Matched; the lyrics lookup is in flight.
         case resolving
@@ -45,61 +68,115 @@ final class WatchStandaloneEar {
 
     private(set) var phase: Phase = .idle
     private(set) var track: Track?
-    private(set) var window: LyricWindow = .empty
     /// Failure detail for the small print (ShazamKit domain/code, or the
     /// LRCLIB error kind when only the lyrics fetch failed). The headline
     /// copy stays plain; this is the §8.8-style diagnostic, on the wrist.
     private(set) var diagnostic: String?
+    /// True while the microphone session is running (before and after the
+    /// first match).
+    private(set) var hearing = false
 
-    var isActive: Bool { phase != .idle }
-    var isBusy: Bool { phase == .listening || phase == .resolving }
-    var currentLine: String? { window.current }
-    var nextLine: String? { window.next }
+    @ObservationIgnored private var session: SHManagedSession?
+    @ObservationIgnored private var runTask: Task<Void, Never>?
+    @ObservationIgnored private var lookupTask: Task<Void, Never>?
+    /// The song being followed: track, timed lines, and the anchor rules.
+    private let follow = LyricFollowSession()
+    /// LRCLIB's answers by track for this run of the app (LRU, 64).
+    private let lyricsCache = LyricsCache()
+    /// The static window of a song with plain (untimed) lyrics.
+    @ObservationIgnored private var plainWindow: LyricWindow = .empty
 
-    private var session: SHManagedSession?
-    private var runTask: Task<Void, Never>?
-    private var tickerTask: Task<Void, Never>?
-    private var lines: [LyricLine] = []
-    private var anchor: LyricAnchor?
+    /// Whether the app is on screen (the view's scene phase).
+    @ObservationIgnored private var active = false
+    /// When the last session ended on its own; nil when there was no such
+    /// end (first start, or the session was closed by `setActive(false)`).
+    @ObservationIgnored private var lastEndedAtMs: Double?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
 
     private static let matchTimeout: Duration = .seconds(20)
 
-    // MARK: - Controls
+    // MARK: - On screen / off screen
 
-    func start() {
-        cancelRun()
-        phase = .listening
-        track = nil
-        diagnostic = nil
-        lines = []
-        anchor = nil
-        window = .empty
+    /// Called by the view with the scene's state. On screen: listen (now,
+    /// or after the retry wait). Off screen: close the session and keep
+    /// what is held.
+    func setActive(_ nowActive: Bool) {
+        active = nowActive
+        if nowActive {
+            // A lyrics lookup that died with a suspended app is asked again.
+            if phase == .resolving, lookupTask == nil, let held = track {
+                startLookup(for: held)
+            }
+            scheduleListening()
+        } else {
+            retryTask?.cancel()
+            retryTask = nil
+            closeSession()
+            lastEndedAtMs = nil
+        }
+    }
 
+    /// Opens the session when the rule says so, or waits and asks again.
+    private func scheduleListening() {
+        retryTask?.cancel()
+        retryTask = nil
+        let wait = autoListenWaitMs(
+            active: active,
+            hearing: hearing,
+            lastEndedAtMs: lastEndedAtMs,
+            nowMs: MonotonicClock.nowMs()
+        )
+        guard let waitMs = wait else { return }
+        if waitMs <= 0 {
+            beginSession()
+            return
+        }
+        let sleepMs = Int(waitMs.rounded(.up))
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(sleepMs))
+            guard !Task.isCancelled else { return }
+            self?.scheduleListening()
+        }
+    }
+
+    private func beginSession() {
+        guard session == nil else { return }
+        // With a song held the face keeps following it; without one the
+        // face says it is listening (the last failure's small print stays
+        // until a match clears it).
+        if follow.track == nil { phase = .listening }
         let session = SHManagedSession()
         self.session = session
+        hearing = true
         runTask = Task { [weak self] in
             await self?.run(session: session)
         }
     }
 
-    /// Back to the companion face: stop everything and drop the result.
-    func stop() {
-        cancelRun()
-        phase = .idle
-        track = nil
-        diagnostic = nil
-        lines = []
-        anchor = nil
-        window = .empty
-    }
-
-    private func cancelRun() {
+    /// Stops the microphone session. The held song, its lines and a
+    /// lyrics lookup in flight are left alone.
+    private func closeSession() {
         runTask?.cancel()
         runTask = nil
-        tickerTask?.cancel()
-        tickerTask = nil
         session?.cancel()
         session = nil
+        hearing = false
+    }
+
+    // MARK: - The face's lines
+
+    /// The current and next line at `nowMs`, computed from the anchor and
+    /// the clock every time it is asked. The view asks from a
+    /// TimelineView, so this is "at display time" by construction.
+    func window(nowMs: Double) -> LyricWindow {
+        guard phase == .matched else { return .empty }
+        if follow.lines.isEmpty { return plainWindow }
+        return follow.window(nowMs: nowMs)
+    }
+
+    /// The window right now, on the app's one clock.
+    func currentWindow() -> LyricWindow {
+        window(nowMs: MonotonicClock.nowMs())
     }
 
     // MARK: - The run
@@ -107,113 +184,153 @@ final class WatchStandaloneEar {
     private func run(session: SHManagedSession) async {
         await session.prepare()
 
-        let timeout = Task {
+        // The cap on the first match. Once a song is held the session
+        // keeps listening without a cap (later matches re-anchor).
+        let timeout = Task { [weak self] in
             try? await Task.sleep(for: Self.matchTimeout)
-            session.cancel()
+            guard !Task.isCancelled else { return }
+            self?.firstMatchTimedOut(session: session)
         }
         defer { timeout.cancel() }
 
-        var matched: (track: Track, offsetMs: Double, matchedAtMs: Double)?
         for await result in session.results {
+            // A closed session (the app left the screen) supersedes this run.
+            guard !Task.isCancelled, self.session === session else { return }
             switch result {
             case .match(let match):
-                if let values = Self.values(from: match) {
-                    matched = values
-                } else {
-                    diagnostic = "照合結果に曲情報がありませんでした"
-                    phase = .failed
+                // The offset and the clock are read together: the
+                // predicted offset is "now" in the song.
+                guard let heard = Self.heardMatch(from: match) else {
+                    if follow.track == nil {
+                        diagnostic = "照合結果に曲情報がありませんでした"
+                    }
+                    continue
                 }
-                session.cancel()
+                timeout.cancel()
+                handle(heard)
             case .noMatch:
                 continue
             case .error(let error, _):
                 let nsError = error as NSError
-                diagnostic = "\(nsError.domain) \(nsError.code)"
-                phase = .failed
+                if follow.track == nil {
+                    // Nothing held: the run failed.
+                    diagnostic = "\(nsError.domain) \(nsError.code)"
+                    phase = .failed
+                }
+                // With a song held the face keeps following it by the
+                // clock; only the re-anchoring ends with the session.
                 session.cancel()
             }
-            if matched != nil || phase == .failed { break }
         }
 
-        // A stop() (or a newer start()) supersedes this run.
+        // The session ended on its own: nothing matched within the cap,
+        // or it failed. Wait, then listen again while the app is open.
         guard !Task.isCancelled, self.session === session else { return }
         self.session = nil
+        runTask = nil
+        hearing = false
+        if phase == .listening { phase = .noMatch }
+        lastEndedAtMs = MonotonicClock.nowMs()
+        scheduleListening()
+    }
 
-        guard let matched else {
-            if phase == .listening { phase = .noMatch }
-            return
-        }
+    private func firstMatchTimedOut(session: SHManagedSession) {
+        guard self.session === session, follow.track == nil else { return }
+        // Ends the results sequence; the run lands on .noMatch.
+        session.cancel()
+    }
 
-        phase = .resolving
-        track = matched.track
-
-        let record: LrclibLyricsRecord?
-        do {
-            record = try await LrclibClient().lookup(track: matched.track)
-        } catch let error as LrclibRequestError {
-            diagnostic = "歌詞取得: \(error.kind.rawValue)"
-            record = nil
-        } catch {
-            diagnostic = "歌詞取得: network"
-            record = nil
-        }
-        guard !Task.isCancelled else { return }
-
-        let anchor = anchorFromMatch(
-            currentOffsetMs: matched.offsetMs,
-            matchedAtMonotonicMs: matched.matchedAtMs
-        )
-        switch resolveLyrics(track: matched.track, record: record, anchor: anchor) {
-        case .timestamped(_, let syncedLines, let lyricAnchor):
-            lines = syncedLines
-            self.anchor = lyricAnchor
-            phase = .matched
-            refreshWindow()
-            startTicker()
-        case .plain(_, let text):
-            window = plainLyricWindow(text: text)
-            phase = .matched
-        case .instrumental, .lyricsUnavailable:
-            window = .empty
-            phase = .matched
-        case .notRecognized:
-            phase = .noMatch
-        }
+    /// One match as plain values. (Not named "Observation": that is the
+    /// module the @Observable macro's expansion refers to.)
+    private struct HeardMatch {
+        var track: Track
+        var offsetMs: Double
+        var observedAtMs: Double
     }
 
     /// The same reading of a match the phone's EarListener performs
     /// (EarMatcher.swift): first media item, its Shazam ID, and the
-    /// predicted current offset with matchOffset as the fallback.
-    private static func values(from match: SHMatch) -> (track: Track, offsetMs: Double, matchedAtMs: Double)? {
+    /// predicted current offset with matchOffset as the fallback. The
+    /// stamp is MonotonicClock, the basis of every anchor.
+    private static func heardMatch(from match: SHMatch) -> HeardMatch? {
         guard let item = match.mediaItems.first,
               let trackId = item.shazamID, !trackId.isEmpty
         else { return nil }
         let predicted = item.predictedCurrentMatchOffset
         let offsetSeconds = predicted.isFinite ? predicted : item.matchOffset
+        let observedAtMs = MonotonicClock.nowMs()
         guard offsetSeconds.isFinite, offsetSeconds >= 0 else { return nil }
         let track = Track(trackId: trackId, title: item.title ?? "", artist: item.artist ?? "")
-        return (track, offsetSeconds * 1_000, ProcessInfo.processInfo.systemUptime * 1_000)
+        return HeardMatch(track: track, offsetMs: offsetSeconds * 1_000, observedAtMs: observedAtMs)
     }
 
-    // MARK: - Following the line
-
-    private func startTicker() {
-        tickerTask?.cancel()
-        tickerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.phase == .matched, self.anchor != nil else { return }
-                self.refreshWindow()
-            }
+    /// One heard match, through the follower's rules.
+    private func handle(_ heard: HeardMatch) {
+        let outcome = follow.observe(
+            track: heard.track,
+            offsetMs: heard.offsetMs,
+            observedAtMs: heard.observedAtMs
+        )
+        switch outcome {
+        case .anchored, .trackChanged:
+            // A new song: its nameplate now, its lyrics when they land.
+            track = heard.track
+            diagnostic = nil
+            plainWindow = .empty
+            phase = .resolving
+            startLookup(for: heard.track)
+        case .reanchored, .ignored:
+            // The same song: at most the anchor moved, and the next draw
+            // reads it.
+            break
         }
     }
 
-    private func refreshWindow() {
-        guard let anchor else { return }
-        let nowMs = ProcessInfo.processInfo.systemUptime * 1_000
-        window = lyricWindow(
-            lines: lines,
-            positionMs: songPositionMs(anchor: anchor, nowMonotonicMs: nowMs)
-        )
+    // MARK: - Lyrics
+
+    private func startLookup(for track: Track) {
+        lookupTask?.cancel()
+        lookupTask = nil
+        // What LRCLIB already answered for this track this session (the
+        // phone's rule, lyricsCache.ts): a song that comes round again is
+        // not fetched again. A failed fetch is never stored.
+        let known = lyricsCache.get(track.trackId)
+        if known.known {
+            finishLookup(track: track, record: known.record, note: nil)
+            return
+        }
+        lookupTask = Task { [weak self] in
+            var record: LrclibLyricsRecord?
+            var note: String?
+            do {
+                record = try await LrclibClient().lookup(track: track)
+                self?.lyricsCache.set(track.trackId, record: record)
+            } catch let error as LrclibRequestError {
+                note = "歌詞取得: \(error.kind.rawValue)"
+            } catch {
+                note = "歌詞取得: network"
+            }
+            guard !Task.isCancelled else { return }
+            self?.finishLookup(track: track, record: record, note: note)
+        }
+    }
+
+    private func finishLookup(track: Track, record: LrclibLyricsRecord?, note: String?) {
+        // The room may have moved on to another song while this was out
+        // (that song's own lookup is then the one in `lookupTask`).
+        guard follow.trackId == track.trackId, let anchor = follow.anchor else { return }
+        lookupTask = nil
+        diagnostic = note
+        switch resolveLyrics(track: track, record: record, anchor: anchor) {
+        case .timestamped(_, let syncedLines, _):
+            // The anchor stays the follower's; only the lines are taken.
+            follow.setLines(syncedLines, forTrackId: track.trackId)
+            plainWindow = .empty
+        case .plain(_, let text):
+            plainWindow = plainLyricWindow(text: text)
+        case .instrumental, .lyricsUnavailable, .notRecognized:
+            plainWindow = .empty
+        }
+        phase = .matched
     }
 }

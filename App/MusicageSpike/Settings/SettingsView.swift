@@ -2,9 +2,11 @@ import MusicageCore
 import SwiftUI
 
 /// The settings sheet (src/components/SettingsSheet.tsx). A bottom sheet:
-/// the heading, the auto-recognition row and its description, the stage
-/// preferences the Swift product already had, a development block with
-/// the doorway to the measurement surface, and a close button. Sizes are
+/// the heading, the stage preferences the Swift product already had, a
+/// development block with the doorway to the measurement surface, and a
+/// close button. The Expo sheet's auto-recognition row is gone: with no
+/// recognize button, reading the song is always automatic (the stored
+/// `autoRecognize` value is kept in the file and ignored). Sizes are
 /// the Expo sheet's: 24pt padding (40pt at the foot), 14pt gaps, heading
 /// 15pt / tracking 2, label 14pt, description 12pt / 19pt line height,
 /// development heading 10pt / tracking 1 over a hairline rule. The
@@ -28,19 +30,6 @@ struct SettingsView: View {
                         .font(chromeFont(weight: .bold, size: 15))
                         .tracking(2)
                         .foregroundStyle(theme.ink)
-                    HStack {
-                        Text("曲の自動読み取り")
-                            .font(chromeFont(weight: .regular, size: 14))
-                            .foregroundStyle(theme.ink)
-                        Spacer()
-                        Toggle("", isOn: $settings.settings.autoRecognize)
-                            .labelsHidden()
-                            .tint(theme.accent)
-                    }
-                    Text("曲が終わった後や無音のあとに音が戻ったとき、自動で曲を読み取ります。")
-                        .font(chromeFont(weight: .regular, size: 12))
-                        .lineSpacing(7)
-                        .foregroundStyle(theme.inkMuted)
                     HStack {
                         Text("質感")
                             .font(chromeFont(weight: .regular, size: 14))
@@ -106,6 +95,13 @@ struct SettingsView: View {
                     }
                     if let stageDiagnostic {
                         Text(stageDiagnostic)
+                            .font(chromeFont(weight: .regular, size: 12))
+                            .foregroundStyle(theme.inkMuted)
+                    }
+                    if let cue = model?.lastFollowCue {
+                        // Which of the follower's rules asked ShazamKit
+                        // last (songFollow.ts cues).
+                        Text("追従の合図: \(cue)")
                             .font(chromeFont(weight: .regular, size: 12))
                             .foregroundStyle(theme.inkMuted)
                     }

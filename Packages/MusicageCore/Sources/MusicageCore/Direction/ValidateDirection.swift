@@ -34,9 +34,9 @@ public func validateSongDirection(_ direction: SongDirection, lineTexts: [String
 
     if Set(direction.lines.map(\.font)).count > maxFonts { return nil }
     if direction.lines.filter({ $0.size == .xl }).count > maxXlLines { return nil }
-    for i in 1..<direction.lines.count {
-        let prev = direction.lines[i - 1]
-        let cur = direction.lines[i]
+    // `1..<count` traps when there are no lines (a song without lyrics
+    // still has a direction): walk the pairs instead.
+    for (prev, cur) in zip(direction.lines, direction.lines.dropFirst()) {
         if cur.entrance == .scatter && prev.entrance == .scatter { return nil }
         if cur.hold == .shake && prev.hold == .shake { return nil }
     }

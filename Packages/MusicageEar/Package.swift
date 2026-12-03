@@ -12,8 +12,11 @@ let package = Package(
     products: [
         .library(name: "MusicageEar", targets: ["MusicageEar"])
     ],
+    dependencies: [
+        .package(path: "../MusicageCore")
+    ],
     targets: [
-        .target(name: "MusicageEar"),
+        .target(name: "MusicageEar", dependencies: ["MusicageCore"]),
         .testTarget(name: "MusicageEarTests", dependencies: ["MusicageEar"])
     ],
     swiftLanguageModes: [.v5]

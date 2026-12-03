@@ -75,7 +75,7 @@ final class SelectPatternTests: XCTestCase {
 
     func testQuantizeNoTempoIsLoose() {
         XCTAssertEqual(
-            quantize(makeSummary(bpmSpread: 0.01, confidence: 0.9, tempoCoverage: 0.2)).stability,
+            quantize(makeSummary(bpmSpread: 0.01, tempoCoverage: 0.2, confidence: 0.9)).stability,
             .loose
         )
     }
