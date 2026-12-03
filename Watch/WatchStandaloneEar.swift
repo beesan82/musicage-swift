@@ -42,15 +42,21 @@ import ShazamKit
 ///   not.
 ///
 /// No button (the owner's design, 2026-12-02: an open app is already
-/// listening). The view reports whether the app is on screen through
-/// `setActive`; while it is and no session is running, one is opened —
+/// listening). The view reports the scene's phase through `setPresence`;
+/// while the app is on screen and no session is running, one is opened —
 /// at once the first time, and `unconfirmedRetryDelayMs` after a session
 /// that ended on its own (nothing matched within the cap, or an error).
 /// The rule is `autoListenWaitMs` in MusicageCore. Leaving the screen
-/// (the scene going to the background) closes the session and keeps the
-/// held song, which goes on being followed by the clock; coming back
-/// opens a new session whose first match re-anchors it by the follower's
-/// rules. There is no stop control.
+/// closes the session and keeps the held song, which goes on being
+/// followed by the clock; coming back opens a new session whose first
+/// match re-anchors it by the follower's rules. There is no stop control.
+///
+/// "Leaving the screen" (the Digital Crown report, 2026-12-03: the
+/// microphone indicator stayed on over the watch face) is decided by
+/// ListenPresenceGate in MusicageCore, not by `.background` alone: the
+/// background closes the session at once, and a scene that is merely
+/// inactive (wrist down, something over the app, on its way out) closes
+/// it `inactiveListenGraceMs` after it stopped being active.
 @MainActor
 @Observable
 final class WatchStandaloneEar {
@@ -92,15 +98,49 @@ final class WatchStandaloneEar {
     /// end (first start, or the session was closed by `setActive(false)`).
     @ObservationIgnored private var lastEndedAtMs: Double?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// The scene's reports, turned into "may the microphone be open".
+    @ObservationIgnored private var gate = ListenPresenceGate()
+    /// Asks the gate again when the grace of an inactive scene runs out.
+    @ObservationIgnored private var graceTask: Task<Void, Never>?
 
     private static let matchTimeout: Duration = .seconds(20)
 
     // MARK: - On screen / off screen
 
-    /// Called by the view with the scene's state. On screen: listen (now,
-    /// or after the retry wait). Off screen: close the session and keep
-    /// what is held.
-    func setActive(_ nowActive: Bool) {
+    /// Called by the view with the scene's state, every time it changes
+    /// (and once when the view appears). The rule is ListenPresenceGate
+    /// in MusicageCore: active listens, the background stops at once, and
+    /// an inactive scene stops `inactiveListenGraceMs` after it stopped
+    /// being active — the timer for that runs here.
+    func setPresence(_ presence: AppPresence) {
+        gate.note(presence, nowMs: MonotonicClock.nowMs())
+        applyGate(becameActive: presence == .active)
+    }
+
+    private func applyGate(becameActive: Bool) {
+        graceTask?.cancel()
+        graceTask = nil
+        let nowMs = MonotonicClock.nowMs()
+        guard gate.mayListen(nowMs: nowMs) else {
+            setActive(false)
+            return
+        }
+        if becameActive { setActive(true) }
+        // Inactive within its grace: whatever is running goes on, and the
+        // gate is asked again when the grace ends. The answer comes from
+        // the clock, so a sleep that returns late still closes the session.
+        guard let waitMs = gate.waitUntilStopMs(nowMs: nowMs) else { return }
+        let sleepMs = Int(waitMs.rounded(.up)) + 20
+        graceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(sleepMs))
+            guard !Task.isCancelled else { return }
+            self?.applyGate(becameActive: false)
+        }
+    }
+
+    /// On screen: listen (now, or after the retry wait). Off screen:
+    /// close the session and keep what is held.
+    private func setActive(_ nowActive: Bool) {
         active = nowActive
         if nowActive {
             // A lyrics lookup that died with a suspended app is asked again.
@@ -140,7 +180,9 @@ final class WatchStandaloneEar {
     }
 
     private func beginSession() {
-        guard session == nil else { return }
+        // The last door before the microphone: never off screen, whatever
+        // asked.
+        guard session == nil, gate.mayListen(nowMs: MonotonicClock.nowMs()) else { return }
         // With a song held the face keeps following it; without one the
         // face says it is listening (the last failure's small print stays
         // until a match clears it).
@@ -184,6 +226,15 @@ final class WatchStandaloneEar {
     private func run(session: SHManagedSession) async {
         await session.prepare()
 
+        // The app may have left the screen while the session was being
+        // prepared: closeSession() cancelled it and let go of it. Reading
+        // `results` now would start the recording on a session nobody
+        // holds any more, and nothing could stop it.
+        guard !Task.isCancelled, self.session === session else {
+            session.cancel()
+            return
+        }
+
         // The cap on the first match. Once a song is held the session
         // keeps listening without a cap (later matches re-anchor).
         let timeout = Task { [weak self] in
@@ -194,8 +245,13 @@ final class WatchStandaloneEar {
         defer { timeout.cancel() }
 
         for await result in session.results {
-            // A closed session (the app left the screen) supersedes this run.
-            guard !Task.isCancelled, self.session === session else { return }
+            // A closed session (the app left the screen) supersedes this
+            // run. The cancel is repeated here so that a session this
+            // object no longer holds can never go on recording.
+            guard !Task.isCancelled, self.session === session else {
+                session.cancel()
+                return
+            }
             switch result {
             case .match(let match):
                 // The offset and the clock are read together: the

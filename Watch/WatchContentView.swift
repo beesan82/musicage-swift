@@ -13,8 +13,10 @@ import SwiftUI
 ///   the track title / artist, over the band meter.
 ///
 /// There are no buttons (the owner's design, 2026-12-02: an open app is
-/// already listening). The ear listens whenever this view is on screen;
-/// the view only tells it when that is.
+/// already listening). The ear listens while the app is in front; the
+/// view only reports the scene's phase and the ear decides (it stops a
+/// few seconds after the app stops being active, at once in the
+/// background).
 struct WatchContentView: View {
     @State private var session = WatchSession.shared
     @State private var ear = WatchStandaloneEar()
@@ -40,16 +42,28 @@ struct WatchContentView: View {
         .onAppear {
             // The scene can already be active when the view appears, in
             // which case no change arrives.
-            if scenePhase != .background { ear.setActive(true) }
+            ear.setPresence(presence(of: scenePhase))
         }
         .onChange(of: scenePhase) {
-            // .inactive (the wrist is down but the app is still up) keeps
-            // whatever is running.
-            if scenePhase == .active {
-                ear.setActive(true)
-            } else if scenePhase == .background {
-                ear.setActive(false)
-            }
+            // Every phase is reported, .inactive too: the ear closes the
+            // microphone a few seconds after the app stops being active
+            // even when .background never arrives (the Digital Crown
+            // report, 2026-12-03). The rule is ListenPresenceGate.
+            ear.setPresence(presence(of: scenePhase))
+        }
+    }
+
+    private func presence(of phase: ScenePhase) -> AppPresence {
+        switch phase {
+        case .active:
+            return .active
+        case .inactive:
+            return .inactive
+        case .background:
+            return .background
+        @unknown default:
+            // A phase this build does not know is not "in front".
+            return .background
         }
     }
 

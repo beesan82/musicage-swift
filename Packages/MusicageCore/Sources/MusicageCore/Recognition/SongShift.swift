@@ -1,7 +1,8 @@
 import Foundation
 
 // Port of src/recognition/songShift.ts (Expo repo, branch
-// feat/auto-follow-sync, working tree of 2026-12-02; design spec §10.1):
+// feat/auto-follow-sync, with the reference guard of commit ca88797 of
+// 2026-12-03; design spec §10.1):
 // the acoustic side of following a song change. Has the sound of the room
 // changed, and stayed changed, against the song the stage is showing? It
 // only looks at the ear's features (the band balance and the level, in dB);
@@ -86,22 +87,18 @@ public final class SongShiftWatch {
         }
         recent = heard
 
-        var shifted = false
-        if referenceMs >= shiftReferenceMs {
-            let balance = max(
-                abs(heard[0] - sum[0] / referenceMs),
-                abs(heard[1] - sum[1] / referenceMs)
-            )
-            let level = abs(heard[2] - sum[2] / referenceMs)
-            shifted = balance >= shiftBalanceDb || level >= shiftLevelDb
-        }
-        if !shifted {
-            // Only what still sounds like the song goes into its reference:
-            // a deviation under suspicion must not pull the reference toward
-            // itself.
+        if !deviates(heard) {
             heldMs = 0
-            sum = [sum[0] + now[0] * dtMs, sum[1] + now[1] * dtMs, sum[2] + now[2] * dtMs]
-            referenceMs += dtMs
+            // Only what still sounds like the song goes into its reference.
+            // The frame itself is judged here, not the follower: the
+            // follower lags a change by seconds, and a new sound mixed in
+            // during that lag pulls the reference toward itself until the
+            // deviation can no longer reach the threshold (a 16 dB step of
+            // the level topped out near 11 dB that way).
+            if !deviates(now) {
+                sum = [sum[0] + now[0] * dtMs, sum[1] + now[1] * dtMs, sum[2] + now[2] * dtMs]
+                referenceMs += dtMs
+            }
             return false
         }
         heldMs += dtMs
@@ -114,6 +111,15 @@ public final class SongShiftWatch {
         sum = [0, 0, 0]
         heldMs = 0
         return true
+    }
+
+    /// Is `v` off the trusted reference by a threshold or more? Never before
+    /// the reference has heard enough.
+    private func deviates(_ v: [Double]) -> Bool {
+        guard referenceMs >= shiftReferenceMs else { return false }
+        return abs(v[0] - sum[0] / referenceMs) >= shiftBalanceDb
+            || abs(v[1] - sum[1] / referenceMs) >= shiftBalanceDb
+            || abs(v[2] - sum[2] / referenceMs) >= shiftLevelDb
     }
 
     public func reset() {
