@@ -16,11 +16,42 @@ import Foundation
 // moved on to another song, so `setLines` only accepts lines for the
 // track currently followed.
 //
+// A song whose record carries only plain (untimed) text cannot be
+// followed at all: there is no line the clock could point at. Its text is
+// held apart from the timed lines (`plainText`) and `face(nowMs:)` hands
+// it out as `.unsynced`, never as a window. The first version put the
+// first two lines of such a text into the current/next slots; that reads
+// exactly like a followed song stuck on its first line (device report,
+// build 9), so the two are kept apart by type.
+//
 // All times are MonotonicClock milliseconds.
+
+/// What a small screen shows for the song being followed.
+public enum LyricFace: Equatable, Sendable {
+    /// Nothing to show under the nameplate: no song, the lookup has not
+    /// landed, no lyrics, or the song has run past its outro.
+    case none
+    /// Timed lyrics, followed by the clock: the window at the position.
+    case followed(window: LyricWindow, positionMs: Double)
+    /// Plain text with no timing. It does not move with the song and
+    /// must not be drawn as if it did.
+    case unsynced(text: String)
+}
+
+/// A song position as the small print shows it: minutes and two-digit
+/// seconds, rounded down; a position before the start reads 0:00.
+public func songPositionLabel(positionMs: Double) -> String {
+    guard positionMs.isFinite, positionMs > 0 else { return "0:00" }
+    let totalSeconds = Int(positionMs / 1_000)
+    let seconds = totalSeconds % 60
+    return "\(totalSeconds / 60):\(seconds < 10 ? "0" : "")\(seconds)"
+}
 
 public final class LyricFollowSession {
     public private(set) var track: Track?
     public private(set) var lines: [LyricLine] = []
+    /// The text of a song with plain (untimed) lyrics only, else nil.
+    public private(set) var plainText: String?
     private let follower = LyricFollower()
 
     public init() {}
@@ -41,6 +72,7 @@ public final class LyricFollowSession {
         case .anchored, .trackChanged:
             track = observed
             lines = []
+            plainText = nil
         case .reanchored, .ignored:
             break
         }
@@ -54,6 +86,18 @@ public final class LyricFollowSession {
     public func setLines(_ newLines: [LyricLine], forTrackId trackId: String) -> Bool {
         guard follower.trackId == trackId else { return false }
         lines = newLines
+        plainText = nil
+        return true
+    }
+
+    /// Hands over the plain (untimed) text of `trackId`; the timed lines
+    /// are dropped, a song has one or the other. Returns false, changing
+    /// nothing, when that is no longer the track being followed.
+    @discardableResult
+    public func setPlainText(_ text: String, forTrackId trackId: String) -> Bool {
+        guard follower.trackId == trackId else { return false }
+        lines = []
+        plainText = text
         return true
     }
 
@@ -79,9 +123,29 @@ public final class LyricFollowSession {
         return lyricWindow(lines: lines, positionMs: position)
     }
 
+    /// What the screen shows right now: the followed window (with the
+    /// position it was computed at), the plain text, or nothing. Like
+    /// `window(nowMs:)` it is computed when asked and keeps no state.
+    public func face(nowMs: Double) -> LyricFace {
+        if !lines.isEmpty {
+            guard let position = follower.positionMs(nowMs: nowMs),
+                  !isPastOutro(lines: lines, positionMs: position)
+            else { return .none }
+            return .followed(
+                window: lyricWindow(lines: lines, positionMs: position),
+                positionMs: position
+            )
+        }
+        if let plainText, !plainText.isEmpty, follower.trackId != nil {
+            return .unsynced(text: plainText)
+        }
+        return .none
+    }
+
     public func reset() {
         follower.reset()
         track = nil
         lines = []
+        plainText = nil
     }
 }

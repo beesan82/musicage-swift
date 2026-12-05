@@ -3,14 +3,15 @@ import WidgetKit
 
 /// The watch-face complication: a launcher and nothing more (WATCH.md).
 ///
-/// It puts the MUSICAGE name on the face; a tap opens the watch app,
+/// It puts the MUSICAGE mark on the face; a tap opens the watch app,
 /// which is what WidgetKit does for an accessory widget that carries no
 /// link of its own. It reads no song state and no lyrics: there is no
 /// App Group, and the single entry never changes.
 ///
-/// The look follows the watch app's nameplate: the system serif, some
-/// air around it, one colour. The face decides the colour (tint), so
-/// nothing here names one.
+/// The look: the app's band meter as a still mark (upright bars of
+/// different heights, drawn as a shape), with the wordmark in the system
+/// serif where there is room for it. The face decides the colour (tint),
+/// so nothing here names one.
 @main
 struct MusicageComplication: Widget {
     /// Stored by the system per placed complication; do not rename.
@@ -77,32 +78,67 @@ struct LauncherView: View {
         }
     }
 
-    /// The small slot: the wordmark does not fit a circle, so the
-    /// initial stands for it, on the system's accessory backdrop.
+    /// The small slot: the wordmark does not fit a circle, so the meter
+    /// bars stand for it, on the system's accessory backdrop. No letter.
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
-            Text("M")
-                .font(.system(size: 24, weight: .medium, design: .serif))
-                .minimumScaleFactor(0.6)
+            MeterBars()
+                .frame(width: 24, height: 22)
                 .widgetAccentable()
         }
     }
 
-    /// The large slot: the wordmark, letterspaced, with a short rule
-    /// under it and the rest left empty.
+    /// The large slot: the meter bars, then the wordmark, letterspaced;
+    /// the rest is left empty. The bars take the face's accent and the
+    /// word stays in the face's plain tone.
     private var rectangular: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        HStack(alignment: .center, spacing: 9) {
+            MeterBars()
+                .frame(width: 24, height: 24)
+                .widgetAccentable()
             Text("MUSICAGE")
-                .font(.system(size: 19, weight: .medium, design: .serif))
-                .tracking(2.5)
+                .font(.system(size: 17, weight: .medium, design: .serif))
+                .tracking(2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .widgetAccentable()
-            Rectangle()
-                .frame(width: 26, height: 1)
-                .opacity(0.5)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// The mark: four upright bars of different heights standing on one
+/// baseline, after the band meter of the app. It is a still drawing — it
+/// shows no level and never moves.
+///
+/// The shape fills whatever frame it is given: the bars share the width
+/// (a gap is 0.6 of a bar) and each height is a fraction of the frame's.
+/// The heights are deliberately not in order, so the mark does not read
+/// as a signal-strength or volume symbol. At the 24 pt width used above a
+/// bar is about 4 pt wide and neighbouring bars differ by at least 7 pt
+/// in height.
+struct MeterBars: Shape {
+    /// Bar heights as fractions of the frame's height, left to right.
+    static let levels: [CGFloat] = [0.5, 1.0, 0.68, 0.36]
+    /// A gap between two bars, as a fraction of a bar's width.
+    static let gapRatio: CGFloat = 0.6
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let count = CGFloat(Self.levels.count)
+        let barWidth = rect.width / (count + (count - 1) * Self.gapRatio)
+        let step = barWidth * (1 + Self.gapRatio)
+        let corner = barWidth * 0.3
+        for (index, level) in Self.levels.enumerated() {
+            let height = max(barWidth, rect.height * level)
+            let bar = CGRect(
+                x: rect.minX + CGFloat(index) * step,
+                y: rect.maxY - height,
+                width: barWidth,
+                height: height
+            )
+            path.addRoundedRect(in: bar, cornerSize: CGSize(width: corner, height: corner))
+        }
+        return path
     }
 }

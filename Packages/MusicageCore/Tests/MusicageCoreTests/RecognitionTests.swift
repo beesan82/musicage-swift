@@ -205,6 +205,60 @@ final class LrclibClientTests: XCTestCase {
         XCTAssertEqual(transport.requestedUrls.count, 2)
     }
 
+    // The exact match has words but no timing (device report, build 9:
+    // the wrist showed the first lines of such a text and never moved).
+
+    func testPlainOnlyGetAsksTheSearchForTimedLines() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": null, "plainLyrics": "あ\nい"}"#)
+        transport.responses["search"] = (200, #"[{"id": 7, "instrumental": false, "syncedLyrics": null, "plainLyrics": "あ\nい", "trackName": "てすと", "artistName": "だれか", "duration": 200}, {"id": 9, "instrumental": false, "syncedLyrics": "[00:02.00]あ\n[00:06.00]い", "plainLyrics": "あ\nい", "trackName": "てすと", "artistName": "だれか", "duration": 201}]"#)
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.recordId, 9)
+        XCTAssertEqual(transport.requestedUrls.count, 2)
+    }
+
+    func testPlainOnlyGetStandsWhenTheSearchHasNoTimedLines() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": null, "plainLyrics": "あ"}"#)
+        transport.responses["search"] = (200, #"[{"id": 8, "instrumental": false, "syncedLyrics": null, "plainLyrics": "べつ", "trackName": "てすと", "artistName": "だれか", "duration": 200}]"#)
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.recordId, 7)
+        XCTAssertEqual(record?.plainLyrics, "あ")
+    }
+
+    func testPlainOnlyGetIgnoresTimedLinesFiledUnderOtherNames() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": null, "plainLyrics": "あ"}"#)
+        transport.responses["search"] = (200, #"[{"id": 9, "instrumental": false, "syncedLyrics": "[00:02.00]あ", "plainLyrics": null, "trackName": "てすと", "artistName": "ほかのひと", "duration": 200}]"#)
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.recordId, 7)
+    }
+
+    func testPlainOnlyGetStandsWhenTheSearchFails() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": null, "plainLyrics": "あ"}"#)
+        transport.responses["search"] = (500, "")
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.recordId, 7)
+    }
+
+    /// Synced text with no readable timestamp is plain text in effect.
+    func testUntimedSyncedTextCountsAsPlain() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": "あ", "plainLyrics": "あ"}"#)
+        transport.responses["search"] = (200, #"[{"id": 9, "instrumental": false, "syncedLyrics": "[00:02.00]あ", "plainLyrics": null, "trackName": "てすと", "artistName": "だれか", "duration": 200}]"#)
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.recordId, 9)
+    }
+
+    func testInstrumentalGetDoesNotSearch() async throws {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": true, "syncedLyrics": null, "plainLyrics": null}"#)
+        let record = try await LrclibClient(transport: transport).lookup(track: track)
+        XCTAssertEqual(record?.instrumental, true)
+        XCTAssertEqual(transport.requestedUrls.count, 1)
+    }
+
     func testBothEmptyMeansUnavailable() async throws {
         let transport = FakeTransport()
         transport.responses["get"] = (404, "")

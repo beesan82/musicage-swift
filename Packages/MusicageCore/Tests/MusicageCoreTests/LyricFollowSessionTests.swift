@@ -140,6 +140,126 @@ final class LyricFollowSessionTests: XCTestCase {
         XCTAssertEqual(session.window(nowMs: 100_000 + outroMs + 1), .empty)
     }
 
+    // MARK: - The face (device report, build 9: recognized mid-song, the
+    // face stayed on the very first line)
+
+    /// A match in the middle of the song starts the face on the line the
+    /// song is at, not on the first one.
+    func testAMidSongMatchStartsOnTheLineTheSongIsAt() {
+        let session = followingTrackA(offsetMs: 14_000, observedAtMs: 100_000)
+
+        XCTAssertEqual(
+            session.face(nowMs: 100_000),
+            .followed(
+                window: LyricWindow(current: "さんぎょうめ", next: "よんぎょうめ"),
+                positionMs: 14_000
+            )
+        )
+    }
+
+    /// The lookup takes a while; the song does not wait for it. The
+    /// offset stays the one heard at the match, and the time the lookup
+    /// took is part of the elapsed time when the lines land.
+    func testTheOffsetSurvivesALookupThatLandsLater() {
+        let session = LyricFollowSession()
+        session.observe(track: trackA, offsetMs: 2_000, observedAtMs: 100_000)
+        XCTAssertEqual(session.face(nowMs: 102_000), .none)
+
+        // 3.5 s later the lines arrive: the song is at 5.5 s.
+        session.setLines(lines, forTrackId: "track-a")
+
+        XCTAssertEqual(
+            session.face(nowMs: 103_500),
+            .followed(
+                window: LyricWindow(current: "にぎょうめ", next: "さんぎょうめ"),
+                positionMs: 5_500
+            )
+        )
+    }
+
+    /// The microphone session closes (the wrist dropped) and nothing is
+    /// observed any more: the held song goes on by the clock alone.
+    func testTheFaceGoesOnWithNoFurtherObservation() {
+        let session = followingTrackA(offsetMs: 2_000, observedAtMs: 100_000)
+
+        var seen: [String] = []
+        for nowMs in stride(from: 100_000.0, through: 112_000.0, by: 250.0) {
+            guard case .followed(let window, _) = session.face(nowMs: nowMs),
+                  let current = window.current
+            else { return XCTFail("expected a followed line at \(nowMs)") }
+            if seen.last != current { seen.append(current) }
+        }
+
+        XCTAssertEqual(seen, ["いちぎょうめ", "にぎょうめ", "さんぎょうめ"])
+    }
+
+    func testPastTheOutroTheFaceIsEmpty() {
+        let session = followingTrackA(offsetMs: 70_000, observedAtMs: 100_000)
+        XCTAssertEqual(session.face(nowMs: 100_000 + outroMs + 1), .none)
+    }
+
+    /// Plain lyrics are not a window. However much time passes, the face
+    /// says "unsynced" with the whole text — it never puts the first
+    /// lines into the current/next slots, which is what looked like a
+    /// song stuck on its first line.
+    func testPlainTextIsNeverDressedAsAFollowedLine() {
+        let session = LyricFollowSession()
+        session.observe(track: trackA, offsetMs: 60_000, observedAtMs: 100_000)
+        XCTAssertTrue(session.setPlainText("いちぎょうめ\nにぎょうめ\nさんぎょうめ", forTrackId: "track-a"))
+
+        for nowMs in [100_000.0, 130_000.0, 400_000.0] {
+            XCTAssertEqual(session.face(nowMs: nowMs), .unsynced(text: "いちぎょうめ\nにぎょうめ\nさんぎょうめ"))
+            XCTAssertEqual(session.window(nowMs: nowMs), .empty)
+        }
+    }
+
+    func testPlainTextForATrackNoLongerFollowedIsRefused() {
+        let session = LyricFollowSession()
+        XCTAssertFalse(session.setPlainText("いちぎょうめ", forTrackId: "track-a"))
+
+        session.observe(track: trackA, offsetMs: 2_000, observedAtMs: 100_000)
+        session.observe(track: trackB, offsetMs: 500, observedAtMs: 110_000)
+
+        XCTAssertFalse(session.setPlainText("いちぎょうめ", forTrackId: "track-a"))
+        XCTAssertNil(session.plainText)
+        XCTAssertEqual(session.face(nowMs: 111_000), .none)
+    }
+
+    func testANewSongDropsThePlainText() {
+        let session = LyricFollowSession()
+        session.observe(track: trackA, offsetMs: 2_000, observedAtMs: 100_000)
+        session.setPlainText("いちぎょうめ", forTrackId: "track-a")
+
+        session.observe(track: trackB, offsetMs: 500, observedAtMs: 130_000)
+
+        XCTAssertNil(session.plainText)
+        XCTAssertEqual(session.face(nowMs: 130_000), .none)
+    }
+
+    /// A song has timed lines or plain text, never both.
+    func testTimedLinesAndPlainTextReplaceEachOther() {
+        let session = LyricFollowSession()
+        session.observe(track: trackA, offsetMs: 2_000, observedAtMs: 100_000)
+
+        session.setPlainText("いちぎょうめ", forTrackId: "track-a")
+        session.setLines(lines, forTrackId: "track-a")
+        XCTAssertNil(session.plainText)
+        XCTAssertEqual(session.window(nowMs: 100_000).current, "いちぎょうめ")
+
+        session.setPlainText("べつのことば", forTrackId: "track-a")
+        XCTAssertEqual(session.lines, [])
+        XCTAssertEqual(session.face(nowMs: 100_000), .unsynced(text: "べつのことば"))
+    }
+
+    func testSongPositionLabel() {
+        XCTAssertEqual(songPositionLabel(positionMs: 0), "0:00")
+        XCTAssertEqual(songPositionLabel(positionMs: -500), "0:00")
+        XCTAssertEqual(songPositionLabel(positionMs: 9_999), "0:09")
+        XCTAssertEqual(songPositionLabel(positionMs: 83_400), "1:23")
+        XCTAssertEqual(songPositionLabel(positionMs: 600_000), "10:00")
+        XCTAssertEqual(songPositionLabel(positionMs: .nan), "0:00")
+    }
+
     func testResetForgetsEverything() {
         let session = followingTrackA(offsetMs: 2_000, observedAtMs: 100_000)
         session.reset()

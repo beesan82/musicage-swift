@@ -41,15 +41,4 @@ final class LyricWindowTests: XCTestCase {
         let window = lyricWindow(lines: [], positionMs: 1_000)
         XCTAssertEqual(window, .empty)
     }
-
-    func testPlainWindowTakesTheFirstTwoNonEmptyLines() {
-        let window = plainLyricWindow(text: "\n  いちぎょうめ \n\nにぎょうめ\nさんぎょうめ\n")
-        XCTAssertEqual(window.current, "いちぎょうめ")
-        XCTAssertEqual(window.next, "にぎょうめ")
-    }
-
-    func testPlainWindowWithOneLineAndWithNoText() {
-        XCTAssertEqual(plainLyricWindow(text: "ひとつだけ").next, nil)
-        XCTAssertEqual(plainLyricWindow(text: "  \n\n"), .empty)
-    }
 }

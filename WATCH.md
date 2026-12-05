@@ -59,6 +59,12 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 - セッションの準備中（`prepare()` の待ち）に画面を離れると、誰も持っていないセッションで録音が始まりうる経路があったので塞いだ。
 - 画面の消灯そのものはアプリから止められない（watchOS にその API は無い）。Extended Runtime Session は用途が決められた種類（セルフケア、マインドフルネス、理学療法、スマートアラームなど）だけで、歌詞表示には当てはまらず、画面を点けたままにする働きも無いので使っていない。届くのは Watch の設定側（常にオン、スリープ解除の時間、時計に戻る）。
 
+2026-12-05 の変更（ビルド9の実機報告：曲の途中で当たったのに、歌詞が最初の行のまま進まない）：
+- 時刻のない歌詞（LRCLIB のレコードに plainLyrics しか無い曲）を、現在行・次行の枠に出すのをやめた。以前は先頭2行を止めたまま出していて、見た目が「1行目で止まった歌詞送り」と同じだった。今は「同期情報のない歌詞です」の小さい注記の下に全文を出し、Crown で送って読む。
+- 時刻つきの歌詞では、行の下に曲の位置（例 `1:23`）を小さく出す。時計が曲のどこにいると考えているかの表示で、実機での切り分け用。
+- 歌詞の引き方（`LrclibClient.lookup`、iPhone と共通）：`/api/get` の答えに時刻つきの行が無い時は `/api/search` も引き、曲名とアーティスト名が一致する時刻つきのレコードがあればそちらを使う。無ければ、または検索が失敗すれば、`/api/get` の答えのまま。
+- 何を出すかは `LyricFollowSession.face(nowMs:)`（MusicageCore、単体テストつき）が決める。
+
 割り切り（スパイクの範囲）：
 - 前面で開いている間だけ聞き取れる。手首を下ろしてアプリが止まれば照合は止まり、最後の状態が画面に残る（従来の保持仕様と同じ）。
 - 単体モードに音のメーターは無い（SHManagedSession は帯域レベルを公開しない）。メーターは iPhone フィード側だけ。
@@ -71,7 +77,7 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 
 | 側 | ファイル | 役割 |
 | --- | --- | --- |
-| 拡張 | `WatchComplication/MusicageComplication.swift` | 文字盤に MUSICAGE を出す。円形（小さい枠）はセリフ体の「M」、長方形（大きい枠）は字間を空けた「MUSICAGE」と短い罫、インラインは「MUSICAGE」の文字だけ。エントリは1つで更新しない。タップで Watch アプリが開くのは WidgetKit の既定動作 |
+| 拡張 | `WatchComplication/MusicageComplication.swift` | 文字盤に MUSICAGE を出す。円形（小さい枠）は高さの違う縦バー4本（アプリの帯メーターを模した図形 `MeterBars`、文字なし）、長方形（大きい枠）は縦バーと字間を空けた「MUSICAGE」、インラインは「MUSICAGE」の文字だけ。エントリは1つで更新しない。タップで Watch アプリが開くのは WidgetKit の既定動作 |
 | 拡張 | `WatchComplication/Info.plist` | 拡張の種類（`com.apple.widgetkit-extension`）だけを書いたもの。名前とバージョンはビルド設定から足される |
 
 - ターゲットは `MusicageWatchComplication`（バンドル ID `com.musicage.app.swift.watchkitapp.widgets`、watchOS 10.0）で、Watch アプリに埋め込まれます。

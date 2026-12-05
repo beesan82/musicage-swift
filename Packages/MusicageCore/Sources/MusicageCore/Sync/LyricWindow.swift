@@ -50,15 +50,7 @@ public func lyricWindow(lines: [LyricLine], positionMs: Double) -> LyricWindow {
     return LyricWindow(current: current, next: next)
 }
 
-/// The static window for plain (untimed) lyrics: the first two non-empty
-/// lines. There is no clock to follow, so this never changes.
-public func plainLyricWindow(text: String) -> LyricWindow {
-    let lines = text
-        .components(separatedBy: .newlines)
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty }
-    return LyricWindow(
-        current: lines.first,
-        next: lines.count > 1 ? lines[1] : nil
-    )
-}
+// Plain (untimed) lyrics have no window. They used to get a static one
+// (their first two lines), which on the face was indistinguishable from
+// a followed song stuck on its first line; see LyricFace in
+// LyricFollowSession.swift.

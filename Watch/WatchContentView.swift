@@ -106,14 +106,40 @@ struct WatchContentView: View {
         }
     }
 
-    /// The current line and the next one. The ear keeps no "current
-    /// line" of its own: each time this TimelineView draws, the window
-    /// is computed from the lyric anchor and the clock, so a face that
-    /// was not drawn for a while (wrist down, app suspended) is on the
-    /// right line the moment it is drawn again.
+    /// The lyrics under the nameplate.
+    ///
+    /// Timed lyrics: the current line and the next one. The ear keeps no
+    /// "current line" of its own: each time this TimelineView draws, the
+    /// face is computed from the lyric anchor and the clock, so a face
+    /// that was not drawn for a while (wrist down, app suspended) is on
+    /// the right line the moment it is drawn again. The TimelineView is
+    /// what keeps the lines moving; it does not need the microphone
+    /// session, which may long be closed.
+    ///
+    /// Plain lyrics (no timing): the whole text under a note that says
+    /// so, scrolled by hand. They are never put into the current/next
+    /// slots — two lines that do not move read as a song stuck on its
+    /// first line (device report, build 9).
+    @ViewBuilder
     private var lyricLines: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let window = ear.currentWindow()
+        if let text = ear.plainLyrics, !text.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(RecognitionCopy.lyricsPlainSheet)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Text(text)
+                    .font(.system(size: 12, design: .serif))
+            }
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                followedLines(ear.currentFace())
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func followedLines(_ face: LyricFace) -> some View {
+        if case .followed(let window, let positionMs) = face {
             VStack(alignment: .leading, spacing: 6) {
                 if let line = window.current, !line.isEmpty {
                     Text(line)
@@ -126,6 +152,12 @@ struct WatchContentView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                // Where the clock believes the song is. Small print for
+                // the device check: it starts at the heard offset and
+                // counts on, whatever the lines above do.
+                Text(songPositionLabel(positionMs: positionMs))
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
         }
     }

@@ -32,7 +32,7 @@ import ShazamKit
 ///   with the estimate by the threshold or more (forwards or backwards),
 ///   smaller disagreements are ignored, and a different track replaces
 ///   the song (new nameplate, new lyrics lookup).
-/// - The position is never advanced by a timer. `window(nowMs:)` computes
+/// - The position is never advanced by a timer. `face(nowMs:)` computes
 ///   it from the anchor and MonotonicClock at the moment the face is
 ///   drawn (the view's TimelineView asks), so time the app did not run —
 ///   a dropped wrist, a suspended app, a slept device — is simply part of
@@ -89,8 +89,6 @@ final class WatchStandaloneEar {
     private let follow = LyricFollowSession()
     /// LRCLIB's answers by track for this run of the app (LRU, 64).
     private let lyricsCache = LyricsCache()
-    /// The static window of a song with plain (untimed) lyrics.
-    @ObservationIgnored private var plainWindow: LyricWindow = .empty
 
     /// Whether the app is on screen (the view's scene phase).
     @ObservationIgnored private var active = false
@@ -207,18 +205,31 @@ final class WatchStandaloneEar {
 
     // MARK: - The face's lines
 
-    /// The current and next line at `nowMs`, computed from the anchor and
-    /// the clock every time it is asked. The view asks from a
-    /// TimelineView, so this is "at display time" by construction.
-    func window(nowMs: Double) -> LyricWindow {
-        guard phase == .matched else { return .empty }
-        if follow.lines.isEmpty { return plainWindow }
-        return follow.window(nowMs: nowMs)
+    // Nothing here is advanced by a timer and nothing depends on the
+    // microphone session: the view asks from a TimelineView, and each
+    // answer is computed from the anchor and the clock at that moment.
+
+    /// What the face shows under the nameplate at `nowMs`: the followed
+    /// lines (with the song position they were computed at), the plain
+    /// text of a song that has no timing, or nothing. Decided by
+    /// LyricFollowSession; plain text is never handed out as lines.
+    func face(nowMs: Double) -> LyricFace {
+        guard phase == .matched else { return .none }
+        return follow.face(nowMs: nowMs)
     }
 
-    /// The window right now, on the app's one clock.
-    func currentWindow() -> LyricWindow {
-        window(nowMs: MonotonicClock.nowMs())
+    /// The face right now, on the app's one clock.
+    func currentFace() -> LyricFace {
+        face(nowMs: MonotonicClock.nowMs())
+    }
+
+    /// The whole text of a held song whose lyrics carry no timing, else
+    /// nil. It does not change with the clock, so the view draws it
+    /// outside its TimelineView. (Read through `phase`, which is what
+    /// the view observes: the text only ever changes together with it.)
+    var plainLyrics: String? {
+        guard phase == .matched else { return nil }
+        return follow.plainText
     }
 
     // MARK: - The run
@@ -332,7 +343,6 @@ final class WatchStandaloneEar {
             // A new song: its nameplate now, its lyrics when they land.
             track = heard.track
             diagnostic = nil
-            plainWindow = .empty
             phase = .resolving
             startLookup(for: heard.track)
         case .reanchored, .ignored:
@@ -381,11 +391,13 @@ final class WatchStandaloneEar {
         case .timestamped(_, let syncedLines, _):
             // The anchor stays the follower's; only the lines are taken.
             follow.setLines(syncedLines, forTrackId: track.trackId)
-            plainWindow = .empty
         case .plain(_, let text):
-            plainWindow = plainLyricWindow(text: text)
+            // No timing: nothing to follow. The face shows the text as
+            // what it is, with a note, instead of two "lines" that never
+            // move (the build 9 report).
+            follow.setPlainText(text, forTrackId: track.trackId)
         case .instrumental, .lyricsUnavailable, .notRecognized:
-            plainWindow = .empty
+            break
         }
         phase = .matched
     }

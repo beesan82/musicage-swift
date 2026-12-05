@@ -134,6 +134,14 @@ return seconds
 /// length known, an exact match whose own length is more than the
 /// tolerance away is another recording filed under the same names and
 /// is passed over for the search.
+///
+/// An exact match that has words but no timed lines is not the last
+/// word either (this is where the Swift client leaves the Expo port):
+/// /api/get answers with one record for the names, and LRCLIB often
+/// files the same song more than once — one entry with plain text only,
+/// another with timed lines. The stage and the wrist can only follow
+/// timed lines, so the search is asked for an entry that has them; if
+/// it has none, or the search fails, the exact match stands.
 public func lookup(track: Track) async throws -> LrclibLyricsRecord? {
 let outcome = try await requestJson(Self.buildLookupUrl(track: track))
 switch outcome {
@@ -145,6 +153,13 @@ throw LrclibRequestError(kind:.malformed)
 }
 if Self.lengthDisagrees(track: track, payload: payload) {
 return try await search(track: track)
+}
+if !record.instrumental, !hasTimedLines(record) {
+    // The exact match is already an answer; a search that fails
+    // must not turn it into an error.
+    if let found = try? await search(track: track), hasTimedLines(found) {
+        return found
+    }
 }
 return record
 }
@@ -267,6 +282,13 @@ let base = unbracketed.trimmingCharacters(in:.whitespaces).isEmpty ? folded : un
 return stripRegex.stringByReplacingMatches(
 in: base, range: NSRange(base.startIndex..., in: base), withTemplate: ""
 )
+}
+
+/// True when the record's synced lyrics parse to at least one timed line —
+/// the same reading resolveLyrics makes before calling a song timestamped.
+public func hasTimedLines(_ record: LrclibLyricsRecord) -> Bool {
+    guard !record.instrumental, let synced = record.syncedLyrics else { return false }
+    return !parseLrc(synced).isEmpty
 }
 
 /// What a record is worth to the stage: synced lines first, then text,
