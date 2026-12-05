@@ -15,7 +15,7 @@
 #      profile for com.musicage.app.swift.watchkitapp and Fetch it the same
 #      way; `xcode-project use-profiles` is expected to apply both profiles.
 #   6. Watch-face complication (WATCH.md): also create the App ID and an App
-#      Store profile for com.musicage.app.swift.watchkitapp.complication (no
+#      Store profile for com.musicage.app.swift.watchkitapp.widgets (no
 #      capabilities, same distribution certificate) and Fetch it under the
 #      reference name musicage-swift-watch-complication-appstore. Without it
 #      the archive fails at signing: every embedded target needs a profile.
@@ -38,7 +38,7 @@ workflows:
         # by Codemagic reference name -> bundle ID:
         #   musicage-swift-appstore                    -> com.musicage.app.swift
         #   musicage-swift-watch-appstore              -> com.musicage.app.swift.watchkitapp
-        #   musicage-swift-watch-complication-appstore -> com.musicage.app.swift.watchkitapp.complication
+        #   musicage-swift-watch-complication-appstore -> com.musicage.app.swift.watchkitapp.widgets
         bundle_identifier: com.musicage.app.swift
       vars:
         XCODE_PROJECT: MusicageSpike.xcodeproj

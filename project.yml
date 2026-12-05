@@ -118,7 +118,7 @@ targets:
           - Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp.complication
+        PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp.widgets
         # The NSExtension dictionary cannot be written with INFOPLIST_KEY_
         # settings, so it lives in the file below; Xcode merges that file
         # with the generated keys (name, version, build number).
