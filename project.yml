@@ -85,6 +85,8 @@ targets:
       - Shared
     dependencies:
       - package: MusicageCore
+      # Embeds the complication in the watch app (PlugIns/ folder).
+      - target: MusicageWatchComplication
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp
@@ -98,9 +100,40 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "4"
 
+  # Watch-face complication (WATCH.md): a WidgetKit extension inside the
+  # watch app. A launcher only — static text, a tap opens the watch app.
+  # It shares no data with the app (no App Group, no entitlements file)
+  # and compiles only its own folder, which is why that folder sits
+  # beside Watch/ and not inside it (the watch target compiles all of
+  # Watch/, and each target has its own @main).
+  # Bundle ID must be the watch bundle ID + a suffix.
+  MusicageWatchComplication:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      # Info.plist is named by INFOPLIST_FILE below, not copied as a file.
+      - path: WatchComplication
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp.complication
+        # The NSExtension dictionary cannot be written with INFOPLIST_KEY_
+        # settings, so it lives in the file below; Xcode merges that file
+        # with the generated keys (name, version, build number).
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: WatchComplication/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: MUSICAGE
+        TARGETED_DEVICE_FAMILY: "4"
+        # An embedded product must not be installed on its own, or the
+        # archive stops being a single-app archive.
+        SKIP_INSTALL: YES
+
 schemes:
   MusicageSpike:
     build:
       targets:
         MusicageSpike: all
         MusicageWatch: all
+        MusicageWatchComplication: all

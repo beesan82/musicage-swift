@@ -65,6 +65,20 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 - 歌詞は毎回 LRCLIB へ引きに行く（キャッシュなし）。オフセットは照合結果の predictedCurrentMatchOffset を使うので、曲の途中からでも現在行に同期する想定。
 - 単体の結果はアプリが終了すると消える（永続化なし）。
 
+## 文字盤のコンプリケーション（2026-12-05）
+
+モジュラーの文字盤で MUSICAGE が選べなかったのは、Watch アプリにコンプリケーションが無かったためです。起動だけのランチャーを WidgetKit の拡張として足しました。
+
+| 側 | ファイル | 役割 |
+| --- | --- | --- |
+| 拡張 | `WatchComplication/MusicageComplication.swift` | 文字盤に MUSICAGE を出す。円形（小さい枠）はセリフ体の「M」、長方形（大きい枠）は字間を空けた「MUSICAGE」と短い罫、インラインは「MUSICAGE」の文字だけ。エントリは1つで更新しない。タップで Watch アプリが開くのは WidgetKit の既定動作 |
+| 拡張 | `WatchComplication/Info.plist` | 拡張の種類（`com.apple.widgetkit-extension`）だけを書いたもの。名前とバージョンはビルド設定から足される |
+
+- ターゲットは `MusicageWatchComplication`（バンドル ID `com.musicage.app.swift.watchkitapp.complication`、watchOS 10.0）で、Watch アプリに埋め込まれます。
+- 曲名や歌詞は出しません。アプリとデータを共有しないので、App Group も entitlements もありません。
+- 色は決めていません。文字盤の色（tint）に任せます。
+- ビルドと実機は未確認です。署名には、このバンドル ID の App ID とプロファイル（Codemagic の参照名 `musicage-swift-watch-complication-appstore`）が要ります。
+
 ## 検証状況
 
 - **コンパイル確認済み（2026-12-01）。** Codemagic 初回ビルド（build 1、

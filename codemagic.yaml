@@ -14,6 +14,11 @@
 #   5. Watch companion (WATCH.md): also create the App ID and an App Store
 #      profile for com.musicage.app.swift.watchkitapp and Fetch it the same
 #      way; `xcode-project use-profiles` is expected to apply both profiles.
+#   6. Watch-face complication (WATCH.md): also create the App ID and an App
+#      Store profile for com.musicage.app.swift.watchkitapp.complication (no
+#      capabilities, same distribution certificate) and Fetch it under the
+#      reference name musicage-swift-watch-complication-appstore. Without it
+#      the archive fails at signing: every embedded target needs a profile.
 #   4. Codemagic: add this repository as an app. The App Store Connect API key
 #      integration already exists as "Pocket Agent ASC" and is reused here.
 workflows:
@@ -27,6 +32,13 @@ workflows:
       ios_signing:
         distribution_type: app_store
         # Provisional; must match MUSICAGE_BUNDLE_ID in project.yml.
+        # Profiles are not listed by name here: Codemagic picks the fetched
+        # App Store profiles whose bundle ID is this one or starts with it
+        # (how the watch profile has been picked since build 1). Expected,
+        # by Codemagic reference name -> bundle ID:
+        #   musicage-swift-appstore                    -> com.musicage.app.swift
+        #   musicage-swift-watch-appstore              -> com.musicage.app.swift.watchkitapp
+        #   musicage-swift-watch-complication-appstore -> com.musicage.app.swift.watchkitapp.complication
         bundle_identifier: com.musicage.app.swift
       vars:
         XCODE_PROJECT: MusicageSpike.xcodeproj
