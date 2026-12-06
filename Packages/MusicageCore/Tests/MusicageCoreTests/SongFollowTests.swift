@@ -5,7 +5,8 @@ import XCTest
 // Ports of src/recognition/__tests__/songShift.test.ts,
 // songFollow.test.ts and autoRecognition.test.ts, and of
 // src/app/__tests__/useTransientControls.test.tsx (Expo repo, branch
-// feat/auto-follow-sync): the expected values are the Expo tests'. The
+// feat/auto-follow-sync; the patrol cases from commit acc7be9,
+// 2026-12-05): the expected values are the Expo tests'. The
 // sounds are made up. The lineScheduler and lyricClock ports are in
 // LineSchedulerTailTests.swift.
 
@@ -149,18 +150,27 @@ private func at(
     afterLyrics: Bool = false,
     shiftCount: Int = 0,
     trackId: String? = "t1",
+    answers: Int = 0,
     recognizing: Bool = false,
     enabled: Bool = true
 ) -> SongFollowInput {
     SongFollowInput(
         nowMs: nowMs, silence: silence, pastOutro: pastOutro, afterLyrics: afterLyrics,
-        shiftCount: shiftCount, trackId: trackId, recognizing: recognizing, enabled: enabled
+        shiftCount: shiftCount, trackId: trackId, answers: answers,
+        recognizing: recognizing, enabled: enabled
     )
 }
 
 private struct Fired: Equatable {
     var ms: Double
     var cue: FollowCue
+}
+
+/// The cues that came from a sign of a change. These runs never answer a
+/// cue (no match is simulated), so the patrol keeps asking at its base
+/// interval beside them; it has its own tests (SongFollowPatrolTests).
+private func signs(_ fired: [Fired]) -> [Fired] {
+    fired.filter { $0.cue != .patrol }
 }
 
 /// Pushes every stepMs in [fromMs, toMs) with `make`; the cues it fired,
@@ -251,7 +261,7 @@ final class SongFollowTests: XCTestCase {
         let follower = following()
         drive(follower, 40, 30_000)
         XCTAssertNil(gap(follower, 30_000, followGapMinMs - stepMs))
-        XCTAssertEqual(drive(follower, 30_500, 90_000), [])
+        XCTAssertEqual(signs(drive(follower, 30_500, 90_000)), [])
     }
 
     func testWithoutASongOnStageSoundAfterAnySilenceIsTheSureCase() {
@@ -293,14 +303,14 @@ final class SongFollowTests: XCTestCase {
         XCTAssertEqual(drive(follower, 40, 40_000), [])
         XCTAssertEqual(follower.push(at(40_000, shiftCount: 1)), .shift)
         // The same count again is not a new report.
-        XCTAssertEqual(drive(follower, 40_020, 200_000) { at($0, shiftCount: 1) }, [])
+        XCTAssertEqual(signs(drive(follower, 40_020, 200_000) { at($0, shiftCount: 1) }), [])
     }
 
     func testTheCountStartingOverIsNotAReport() {
         let follower = following()
         drive(follower, 40, 40_000)
         _ = follower.push(at(40_000, shiftCount: 2))
-        XCTAssertEqual(drive(follower, 40_020, 200_000) { at($0, shiftCount: 0) }, [])
+        XCTAssertEqual(signs(drive(follower, 40_020, 200_000) { at($0, shiftCount: 0) }), [])
         XCTAssertEqual(follower.push(at(200_000, shiftCount: 1)), .shift)
     }
 
@@ -310,7 +320,7 @@ final class SongFollowTests: XCTestCase {
         let follower = following()
         XCTAssertEqual(follower.push(at(40, pastOutro: true, afterLyrics: true)), .outro)
 
-        let fired = drive(follower, 60, 1_800_000) { at($0, pastOutro: true, afterLyrics: true) }
+        let fired = signs(drive(follower, 60, 1_800_000) { at($0, pastOutro: true, afterLyrics: true) })
         XCTAssertTrue(fired.allSatisfy { $0.cue == .outroRetry })
         let times = fired.map(\.ms)
         XCTAssertEqual(times.first, 40 + followSettleMs)
@@ -329,8 +339,12 @@ final class SongFollowTests: XCTestCase {
         let fired = drive(follower, 40, 600_000) {
             at($0, silence: $0.truncatingRemainder(dividingBy: 5_000) < 1_000)
         }
-        XCTAssertLessThanOrEqual(fired.count, 5)
-        XCTAssertTrue(fired.allSatisfy { $0.cue == .gap })
+        let gaps = signs(fired)
+        XCTAssertLessThanOrEqual(gaps.count, 5)
+        XCTAssertTrue(gaps.allSatisfy { $0.cue == .gap })
+        // With the patrol beside them, still never more than one cue per
+        // patrol interval plus those 5.
+        XCTAssertLessThanOrEqual(fired.count, 5 + Int((600_000 / followPatrolMs).rounded(.up)))
     }
 
     func testAGuessThatHasToWaitIsActedOnWhenTheIntervalOpens() {
@@ -351,7 +365,7 @@ final class SongFollowTests: XCTestCase {
         drive(follower, 61_020, 62_000) { at($0, shiftCount: 1) }
         XCTAssertNil(gap(follower, 62_000, 1_000) { at($0, silence: $1, shiftCount: 1) })
         XCTAssertLessThan(63_000 + followPendingMs, 121_000)
-        XCTAssertEqual(drive(follower, 63_020, 300_000) { at($0, shiftCount: 1) }, [])
+        XCTAssertEqual(signs(drive(follower, 63_020, 300_000) { at($0, shiftCount: 1) }), [])
     }
 
     func testNoGuessIsMadeDuringSilence() {
@@ -436,6 +450,222 @@ final class SongFollowTests: XCTestCase {
         XCTAssertTrue(FollowCue.gap.isGuess)
         XCTAssertTrue(FollowCue.shift.isGuess)
         XCTAssertTrue(FollowCue.outroRetry.isGuess)
+        // The patrol is neither: its own pace, outside the guesses' limits,
+        // but like a guess it asks about the song on stage.
+        XCTAssertFalse(FollowCue.patrol.isGuess)
+        XCTAssertTrue(FollowCue.patrol.asksAboutTheSongOnStage)
+        XCTAssertTrue(FollowCue.gap.asksAboutTheSongOnStage)
+        XCTAssertFalse(FollowCue.soundReturned.asksAboutTheSongOnStage)
+        XCTAssertFalse(FollowCue.outro.asksAboutTheSongOnStage)
+        XCTAssertFalse(FollowCue.unconfirmedRetry.asksAboutTheSongOnStage)
+    }
+}
+
+// Port of the patrol cases added to songFollow.test.ts in Expo commit
+// acc7be9 (2026-12-05): a song change that gives no sign (continuous
+// playback). The track ids are made up.
+final class SongFollowPatrolTests: XCTestCase {
+    private enum Outcome {
+        /// The same song is found again (re-anchored).
+        case same
+        /// The match ends without an answer (timeout, failure).
+        case unanswered
+        /// Another song is confirmed.
+        case other(String)
+    }
+
+    private let matchMs: Double = 4_000
+
+    private func following(_ follower: SongFollower = SongFollower()) -> SongFollower {
+        XCTAssertEqual(follower.push(at(0, trackId: nil)), .soundReturned)
+        XCTAssertNil(follower.push(at(stepMs)))
+        return follower
+    }
+
+    /// Unbroken sound from `fromMs` to `toMs` after `following()`: no gap,
+    /// no shift, the clock inside the lyrics. Every cue starts a match that
+    /// takes `matchMs` and ends as `outcome` says, as the app's recognition
+    /// would report it (recognizing, then the answer count and the
+    /// trackId).
+    private func play(
+        _ follower: SongFollower, _ fromMs: Double, _ toMs: Double, _ matchMs: Double,
+        _ outcome: (Double) -> Outcome
+    ) -> (fired: [Fired], trackId: String) {
+        var fired: [Fired] = []
+        var trackId = "t1"
+        var answers = 0
+        var match: (endsAtMs: Double, outcome: Outcome)?
+        var ms = fromMs
+        while ms < toMs {
+            if let running = match, ms >= running.endsAtMs {
+                switch running.outcome {
+                case .unanswered: break
+                case .same: answers += 1
+                case .other(let id):
+                    answers += 1
+                    trackId = id
+                }
+                match = nil
+            }
+            let cue = follower.push(at(ms, trackId: trackId, answers: answers, recognizing: match != nil))
+            if let cue {
+                fired.append(Fired(ms: ms, cue: cue))
+                match = (endsAtMs: ms + matchMs, outcome: outcome(ms))
+            }
+            ms += stepMs
+        }
+        return (fired, trackId)
+    }
+
+    /// The waits between the end of one match and the next ask.
+    private func waits(_ fired: [Fired], afterMatchOf matchMs: Double) -> [Double] {
+        let times = fired.map(\.ms)
+        return zip(times.dropFirst(), times).map { $0 - ($1 + matchMs) }
+    }
+
+    func testThePatrolIntervalIsTheExpoValue() {
+        XCTAssertEqual(followPatrolMs, 45_000)
+        XCTAssertEqual(followMaxIntervalMs, 480_000)
+    }
+
+    func testAnotherTrackStartingWithNoGapAndTheSameSoundIsFoundWithinOnePatrolInterval() {
+        let follower = following()
+        // The made-up track t2 replaces t1 at 100 s, in the middle of t1's
+        // lyrics.
+        let changeMs: Double = 100_000
+        let (fired, trackId) = play(follower, 40, 200_000, matchMs) { askedAtMs in
+            askedAtMs >= changeMs ? .other("t2") : .same
+        }
+        XCTAssertGreaterThan(fired.count, 0)
+        XCTAssertTrue(fired.allSatisfy { $0.cue == .patrol })
+        XCTAssertEqual(trackId, "t2")
+        guard let found = fired.first(where: { $0.ms >= changeMs }) else {
+            return XCTFail("no ask after the change")
+        }
+        // Asked no later than one patrol interval (plus a match that was
+        // just ending) after the change.
+        XCTAssertLessThanOrEqual(found.ms - changeMs, followPatrolMs + matchMs)
+    }
+
+    func testTheFirstPatrolComesOneIntervalAfterTheConfirmationNotBefore() {
+        let follower = following()
+        let (fired, _) = play(follower, 40, 60_000, matchMs) { _ in .same }
+        XCTAssertEqual(fired, [Fired(ms: stepMs + followPatrolMs, cue: .patrol)])
+    }
+
+    func testWhileTheSameSongKeepsBeingFoundItAsksOncePerIntervalFromTheEndOfTheLastMatch() {
+        let follower = following()
+        let (fired, trackId) = play(follower, 40, 600_000, matchMs) { _ in .same }
+        XCTAssertEqual(trackId, "t1")
+        let times = fired.map(\.ms)
+        let intervals = zip(times.dropFirst(), times).map { $0 - $1 }
+        XCTAssertGreaterThan(intervals.count, 0)
+        // It does not back off (detection must not stop while a song
+        // plays)...
+        XCTAssertEqual(Set(intervals), [matchMs + followPatrolMs])
+        // ...and it does not ask more often than the interval.
+        XCTAssertLessThanOrEqual(times.count, Int((600_000 / followPatrolMs).rounded(.up)))
+    }
+
+    func testMatchesThatEndWithoutAnAnswerDoubleTheWaitUpToTheCeiling() {
+        let follower = following()
+        let timeoutMs: Double = 20_000
+        let (fired, _) = play(follower, 40, 1_800_000, timeoutMs) { _ in .unanswered }
+        XCTAssertEqual(waits(fired, afterMatchOf: timeoutMs), [
+            followPatrolMs * 2,
+            followPatrolMs * 4,
+            followPatrolMs * 8,
+            followMaxIntervalMs,
+            followMaxIntervalMs,
+        ])
+    }
+
+    func testAnAnswerBringsTheWaitBackToTheBaseInterval() {
+        let follower = following()
+        let timeoutMs: Double = 20_000
+        var asked = 0
+        let (fired, _) = play(follower, 40, 230_000, timeoutMs) { _ in
+            defer { asked += 1 }
+            return asked == 0 ? .unanswered : .same
+        }
+        XCTAssertEqual(waits(fired, afterMatchOf: timeoutMs), [followPatrolMs * 2, followPatrolMs])
+    }
+
+    func testAMatchAskedForByHandPushesThePatrolBack() {
+        let follower = following()
+        XCTAssertEqual(drive(follower, 40, 30_000), [])
+        // Another reason's match: 4 s of matching, the same song found
+        // again at 34 s.
+        XCTAssertEqual(drive(follower, 30_000, 34_000) { at($0, recognizing: true) }, [])
+        XCTAssertEqual(drive(follower, 34_000, 34_000 + followPatrolMs) { at($0, answers: 1) }, [])
+        XCTAssertEqual(follower.push(at(34_000 + followPatrolMs, answers: 1)), .patrol)
+    }
+
+    func testItDoesNotAskDuringSilenceWhenDisabledOrWithoutASong() {
+        let quiet = following()
+        XCTAssertEqual(drive(quiet, 40, 45_000), [])
+        XCTAssertEqual(drive(quiet, 45_000, 48_000) { at($0, silence: true) }, [])
+
+        let disabled = following()
+        XCTAssertEqual(drive(disabled, 40, 300_000) { at($0, enabled: false) }, [])
+
+        let nothing = SongFollower()
+        XCTAssertEqual(nothing.push(at(0, trackId: nil)), .soundReturned)
+        XCTAssertEqual(drive(nothing, 20, 300_000) { at($0, trackId: nil) }, [])
+    }
+
+    func testItDoesNotAskWhileAMatchIsUnderWay() {
+        let busy = following()
+        // A match that runs past the interval (the lyrics lookup is slow):
+        // nothing is asked on top of it...
+        XCTAssertEqual(drive(busy, 40, 120_000) { at($0, recognizing: true) }, [])
+        // ...and the interval counts from its end (answered: the base).
+        XCTAssertEqual(drive(busy, 120_000, 120_000 + followPatrolMs) { at($0, answers: 1) }, [])
+        XCTAssertEqual(busy.push(at(120_000 + followPatrolMs, answers: 1)), .patrol)
+    }
+
+    func testASignOfAChangeIsStillActedOnBetweenPatrols() {
+        let follower = following()
+        let (fired, _) = play(follower, 40, 60_000, matchMs) { _ in .same }
+        XCTAssertEqual(fired.count, 1) // the patrol at 45_020, answered at 49_020
+        // 11 s after that answer the shift watch reports: no waiting for the
+        // patrol.
+        XCTAssertEqual(drive(follower, 60_000, 60_020) { at($0, answers: 1) }, [])
+        XCTAssertEqual(follower.push(at(60_020, shiftCount: 1, answers: 1)), .shift)
+    }
+
+    // MARK: Swift: the patrol beside the app's retry rule
+
+    func testWithTheRetryRuleUnansweredPatrolsStillBackOff() {
+        // The phone's follower carries the retry rule. A patrol that ends
+        // unanswered leaves the song confirmed (StageModel keeps the track
+        // for a cue that asks about the song on stage), so the rule never
+        // fires and the patrol doubles as without it.
+        let follower = following(SongFollower(retryUnconfirmedAfterMs: unconfirmedRetryDelayMs))
+        let timeoutMs: Double = 20_000
+        let (fired, _) = play(follower, 40, 1_800_000, timeoutMs) { _ in .unanswered }
+        XCTAssertTrue(fired.allSatisfy { $0.cue == .patrol })
+        XCTAssertEqual(waits(fired, afterMatchOf: timeoutMs), [
+            followPatrolMs * 2,
+            followPatrolMs * 4,
+            followPatrolMs * 8,
+            followMaxIntervalMs,
+            followMaxIntervalMs,
+        ])
+    }
+
+    func testAfterTheRetryRuleFindsASongTheFirstPatrolComesOneIntervalLater() {
+        // An unconfirmed room retried by the rule, then confirmed: the
+        // first patrol comes one interval after the confirmation.
+        let follower = SongFollower(retryUnconfirmedAfterMs: unconfirmedRetryDelayMs)
+        XCTAssertEqual(follower.push(at(0, trackId: nil)), .soundReturned)
+        XCTAssertEqual(
+            drive(follower, 20, unconfirmedRetryDelayMs + stepMs) { at($0, trackId: nil) },
+            [Fired(ms: unconfirmedRetryDelayMs, cue: .unconfirmedRetry)]
+        )
+        let confirmedMs = unconfirmedRetryDelayMs + stepMs
+        XCTAssertEqual(drive(follower, confirmedMs, confirmedMs + followPatrolMs) { at($0, answers: 1) }, [])
+        XCTAssertEqual(follower.push(at(confirmedMs + followPatrolMs, answers: 1)), .patrol)
     }
 }
 

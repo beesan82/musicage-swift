@@ -362,7 +362,7 @@ Expo の src/visualizer と bandMeter.ts を MusicageCore へ移植した（Visu
 | 認識の状態機械（`useEarRecognition.ts`） | 移植済み | `unavailable` の状態は Swift では起きない。照合開始の失敗が試行と結び付いていない（古い失敗が新しい試行を終わらせうる） |
 | LRCLIB、LRC、歌詞キャッシュ、resolveLyrics | 移植済み | 細部の差：曲名に `+` があると URL の符号化が違う（推定、未実行）。JSON の型検査が Swift の方が緩い。BOM や特殊な改行の扱いが違う。曲の長さは Swift では渡っていない（Expo のネイティブ側も送っていない） |
 | 自動再認識（`autoRecognition.ts`） | 移植済み | 未確定時の 5 秒リトライは Swift 独自（読み取りボタンの代わり） |
-| 自動追従（`songFollow.ts`・`songShift.ts`） | 移植済み（今回） | 上のリトライを「確かな合図」の1つとして足してある。推測で始めた照合が外れても、その曲は確定のまま扱う |
+| 自動追従（`songFollow.ts`・`songShift.ts`） | 移植済み（今回） | 上のリトライを「確かな合図」の1つとして足してある。推測で始めた照合が外れても、その曲は確定のまま扱う。45秒の巡回（Expo acc7be9）は 2026-12-06 に iPhone 側へ輸入（BRIEF12）。Watch 単体は連続モードの SHManagedSession が聞き続けるので巡回なし |
 | 歌詞時計、行スケジューラ | 移植済み | `LAST_LINE_TAIL_MS`・`isPastLastLine` を今回輸入 |
 | 操作層（`useTransientControls.ts`、`MusicageApp.tsx`） | 移植済み（今回） | 普段は隠し、タップで出し、最後に触ってから 5 秒で消える。出入り 0.18 秒／0.32 秒。主ボタン（読み取る／再同期）は Swift には無い |
 | 設定（`settingsStore.ts`、`SettingsSheet.tsx`） | 部分移植 | 「曲の自動読み取り」の行は外したまま（本人の判断待ち）。保存済みの値は読まれない。質感・文字の大きさ・前後の行は Swift 独自。開発用の欄が製品ビルドにも出る |

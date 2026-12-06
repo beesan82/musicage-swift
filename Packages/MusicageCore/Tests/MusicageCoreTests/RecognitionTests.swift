@@ -440,6 +440,78 @@ final class RecognitionControllerTests: XCTestCase {
         XCTAssertTrue(controller.state.retryable)
     }
 
+    /// BRIEF12 (Expo acc7be9): the patrol's answer count moves with every
+    /// new result a match puts into the state, and with nothing else.
+    func testAnswersCountEveryNewResultAndNothingElse() async {
+        let transport = FakeTransport()
+        transport.responses["get"] = (200, #"{"id": 7, "instrumental": false, "syncedLyrics": "[00:01.00]あ", "plainLyrics": null}"#)
+        let controller = makeController(transport: transport)
+        controller.setListening(true)
+        var seenAtChange: [Int] = []
+        controller.onStateChange = { [weak controller] _ in
+            if let controller { seenAtChange.append(controller.answers) }
+        }
+        XCTAssertEqual(controller.answers, 0)
+
+        // A song confirmed through LRCLIB: one answer.
+        controller.recognize()
+        controller.handleMatch(match())
+        XCTAssertEqual(controller.answers, 0) // still resolving
+        for _ in 0..<50 where controller.state.phase == .resolvingLyrics {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(controller.answers, 1)
+        // The count has moved before the state change is reported.
+        XCTAssertEqual(seenAtChange.last, 1)
+
+        // The same song re-anchored: an answer too.
+        controller.recognize()
+        controller.handleMatch(match(offset: 30_000, at: 200_000))
+        XCTAssertEqual(controller.answers, 2)
+
+        // A timeout, a failure, a failure to start and a cancel: none.
+        controller.recognize()
+        controller.handleMatchError(code: "match_timeout")
+        controller.recognize()
+        controller.handleMatchError(code: "match_failed")
+        controller.recognize()
+        controller.handleMatchStartFailure()
+        controller.recognize()
+        controller.cancel()
+        XCTAssertEqual(controller.answers, 2)
+
+        // A song LRCLIB already answered for (the cache): an answer.
+        controller.recognize()
+        controller.handleMatch(match(trackId: "2", offset: 1_000, at: 300_000))
+        for _ in 0..<50 where controller.state.phase == .resolvingLyrics {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(controller.answers, 3)
+        controller.recognize()
+        controller.handleMatch(match(trackId: "1", offset: 5_000, at: 400_000))
+        XCTAssertEqual(controller.state.phase, .idle) // from the cache, no lookup
+        XCTAssertEqual(controller.answers, 4)
+    }
+
+    func testALyricsFailureIsStillAnAnswer() async {
+        let transport = FakeTransport()
+        transport.responses["get"] = (500, "")
+        let controller = makeController(transport: transport)
+        controller.setListening(true)
+        controller.recognize()
+        controller.handleMatch(match())
+        for _ in 0..<50 where controller.state.phase == .resolvingLyrics {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard case .lyricsUnavailable = controller.state.result else {
+            return XCTFail("expected lyricsUnavailable")
+        }
+        XCTAssertEqual(controller.answers, 1)
+    }
+
     func testMatchWhileNotListeningIsIgnored() {
         let controller = makeController(transport: FakeTransport())
         controller.recognize()

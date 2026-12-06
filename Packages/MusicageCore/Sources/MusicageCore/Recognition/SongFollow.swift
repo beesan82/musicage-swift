@@ -17,7 +17,18 @@ import Foundation
 //    then one per interval, the interval doubling from
 //    followBaseIntervalMs to followMaxIntervalMs for as long as the same
 //    song stays confirmed (at most 5 guesses in a song's first 10 minutes,
-//    then one per 8 minutes).
+//    then one per 8 minutes);
+//  - the patrol (Expo commit acc7be9, 2026-12-05, after the first device
+//    report): one track following another with no gap, a similar sound and
+//    the old song's clock still inside its lyrics gives none of the signs
+//    above, so the song on stage stayed until someone asked. While a song
+//    is confirmed and sound goes on, the follower asks once followPatrolMs
+//    has passed since the last match of any kind ended. The patrol does
+//    not back off while its matches are answered (that is the state in
+//    which detection must not stop); it backs off, doubling up to
+//    followMaxIntervalMs, only while matches end without an answer
+//    (ShazamKit does not know what is playing, so asking often buys
+//    nothing).
 // All numbers are first values, to be tuned on the device.
 //
 // The one Swift addition: the follower's trigger can carry the button-less
@@ -39,6 +50,11 @@ public let followBaseIntervalMs: Double = 30_000
 public let followMaxIntervalMs: Double = 480_000
 /// A gap or a shift that could not be acted on within this is forgotten.
 public let followPendingMs: Double = 30_000
+/// The patrol (Expo FOLLOW_PATROL_MS): with a song confirmed and sound
+/// going on, this long after the last match ended the follower asks again
+/// without any sign of a change. It doubles (up to followMaxIntervalMs)
+/// while matches end unanswered.
+public let followPatrolMs: Double = 45_000
 
 public enum FollowCue: String, Equatable, Sendable {
     /// Sound after silenceRearmMs of silence, or the first sound of all.
@@ -53,16 +69,27 @@ public enum FollowCue: String, Equatable, Sendable {
     case shift
     /// Sound still going on past the outro, the song on stage unchanged.
     case outroRetry = "outro_retry"
+    /// No sign of a change, but nothing has been asked for a patrol
+    /// interval.
+    case patrol
     /// Swift only: the unconfirmed room's timed retry (see the header).
     case unconfirmedRetry = "unconfirmed_retry"
 
     /// A guess (rate-limited, about the song on stage), as opposed to a
-    /// sure reason.
+    /// sure reason. The patrol is neither: it has its own pace and is not
+    /// held back by the guesses' limits.
     public var isGuess: Bool {
         switch self {
         case .tailGap, .gap, .shift, .outroRetry: return true
-        case .soundReturned, .outro, .unconfirmedRetry: return false
+        case .soundReturned, .outro, .patrol, .unconfirmedRetry: return false
         }
+    }
+
+    /// The cue asks about the song on stage (a guess or the patrol): if
+    /// its match ends without an answer, that song stays confirmed (Expo
+    /// §10.1: a wrong guess costs one match request and nothing else).
+    public var asksAboutTheSongOnStage: Bool {
+        isGuess || self == .patrol
     }
 }
 
@@ -79,12 +106,17 @@ public struct SongFollowInput: Equatable, Sendable {
     public var shiftCount: Int
     /// The confirmed song, or nil while nothing is recognized.
     public var trackId: String?
+    /// How many matches have been answered so far (a song confirmed, the
+    /// same one or another). A match that ends without this moving ended
+    /// unanswered (timeout, failure, cancel). The phone app reads
+    /// RecognitionController.answers.
+    public var answers: Int
     public var recognizing: Bool
     public var enabled: Bool
 
     public init(
         nowMs: Double, silence: Bool, pastOutro: Bool, afterLyrics: Bool,
-        shiftCount: Int, trackId: String?, recognizing: Bool, enabled: Bool
+        shiftCount: Int, trackId: String?, answers: Int = 0, recognizing: Bool, enabled: Bool
     ) {
         self.nowMs = nowMs
         self.silence = silence
@@ -92,6 +124,7 @@ public struct SongFollowInput: Equatable, Sendable {
         self.afterLyrics = afterLyrics
         self.shiftCount = shiftCount
         self.trackId = trackId
+        self.answers = answers
         self.recognizing = recognizing
         self.enabled = enabled
     }
@@ -113,6 +146,12 @@ public final class SongFollower {
     private var tailGapUsed = false
     private var intervalMs = followBaseIntervalMs
     private var nextGuessAtMs: Double = 0
+    // The patrol: when a match was last asked for or ended, how long to
+    // wait after it, and what the previous push saw of the matching.
+    private var lastMatchAtMs: Double = 0
+    private var patrolMs = followPatrolMs
+    private var wasRecognizing = false
+    private var seenAnswers = 0
 
     /// `retryUnconfirmedAfterMs` nil is the Expo follower; a delay adds
     /// the Swift app's button-less retry to its sure reasons.
@@ -125,10 +164,13 @@ public final class SongFollower {
         tailGapUsed = false
         intervalMs = followBaseIntervalMs
         nextGuessAtMs = nowMs + followSettleMs
+        lastMatchAtMs = nowMs
+        patrolMs = followPatrolMs
     }
 
     private func guess(_ cue: FollowCue, nowMs: Double) -> FollowCue {
         pending = nil
+        lastMatchAtMs = nowMs
         nextGuessAtMs = nowMs + intervalMs
         intervalMs = min(intervalMs * 2, followMaxIntervalMs)
         return cue
@@ -165,8 +207,22 @@ public final class SongFollower {
         let shifted = input.shiftCount > seenShiftCount
         seenShiftCount = input.shiftCount
 
+        // The patrol counts from the end of the last match, whoever asked
+        // for it (a cue of any kind). Answered, the next patrol comes at
+        // the base interval; unanswered, the interval doubles.
+        let matchEnded = wasRecognizing && !input.recognizing
+        if input.recognizing || matchEnded { lastMatchAtMs = nowMs }
+        if matchEnded && input.enabled && hasResult {
+            patrolMs = input.answers != seenAnswers
+                ? followPatrolMs
+                : min(patrolMs * 2, followMaxIntervalMs)
+        }
+        wasRecognizing = input.recognizing
+        seenAnswers = input.answers
+
         if let sureReason {
             pending = nil
+            lastMatchAtMs = nowMs
             nextGuessAtMs = max(nextGuessAtMs, nowMs + followSettleMs)
             if sureReason == .unconfirmedRetry { return .unconfirmedRetry }
             return outroEdge ? .outro : .soundReturned
@@ -189,11 +245,21 @@ public final class SongFollower {
         }
         if let waiting = pending, nowMs - waiting.atMs > followPendingMs { pending = nil }
 
-        if input.silence || nowMs < nextGuessAtMs { return nil }
-        if let waiting = pending {
-            return guess(waiting.cue == .gap ? .gap : .shift, nowMs: nowMs)
+        if input.silence { return nil }
+        if nowMs >= nextGuessAtMs {
+            if let waiting = pending {
+                return guess(waiting.cue == .gap ? .gap : .shift, nowMs: nowMs)
+            }
+            if input.pastOutro { return guess(.outroRetry, nowMs: nowMs) }
         }
-        if input.pastOutro { return guess(.outroRetry, nowMs: nowMs) }
+        // Nothing points at a change, which is also what a change with no
+        // gap and a similar sound looks like: ask anyway, at the patrol's
+        // pace.
+        if nowMs - lastMatchAtMs >= patrolMs {
+            pending = nil
+            lastMatchAtMs = nowMs
+            return .patrol
+        }
         return nil
     }
 
@@ -208,5 +274,9 @@ public final class SongFollower {
         tailGapUsed = false
         intervalMs = followBaseIntervalMs
         nextGuessAtMs = 0
+        lastMatchAtMs = 0
+        patrolMs = followPatrolMs
+        wasRecognizing = false
+        seenAnswers = 0
     }
 }

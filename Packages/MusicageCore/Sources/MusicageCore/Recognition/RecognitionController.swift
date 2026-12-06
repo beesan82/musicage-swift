@@ -49,6 +49,15 @@ public struct RecognitionMatchInfo: Equatable, Sendable {
 @MainActor
 public final class RecognitionController {
     public private(set) var state: RecognitionViewState = .idle
+    /// How many matches have been answered: each time a match puts a new
+    /// result into the state (another song, its lyrics or their absence
+    /// resolved, or the same song re-anchored), before the state change is
+    /// reported. A timeout, a failure, a cancel or a lookup that was
+    /// aborted leave it as it is. The song follower's patrol reads it
+    /// (SongFollowInput.answers); it is Expo MusicageApp.tsx's count of new
+    /// `result` objects, counted where the result is made instead of by
+    /// object identity (LyricResult is a value).
+    public private(set) var answers = 0
     public var onStateChange: ((RecognitionViewState) -> Void)?
 
     public var startMatchHandler: (() -> Void)?
@@ -121,6 +130,7 @@ public final class RecognitionController {
         if case .timestamped(let currentTrack, let lines, _) = state.result, currentTrack.trackId == info.trackId {
             // The same song, heard again: only the anchor moves.
             endAttempt()
+            answers += 1
             setState(RecognitionViewState(
                 phase: .idle,
                 result: .timestamped(track: currentTrack, lines: lines, anchor: anchor),
@@ -133,6 +143,7 @@ public final class RecognitionController {
         let known = cache.get(track.trackId)
         if known.known {
             endAttempt()
+            answers += 1
             setState(RecognitionViewState(
                 phase: .idle,
                 result: resolveLyrics(track: track, record: known.record, anchor: anchor),
@@ -156,6 +167,7 @@ public final class RecognitionController {
             switch outcome {
             case .success(let record):
                 self.cache.set(track.trackId, record: record)
+                self.answers += 1
                 self.setState(RecognitionViewState(
                     phase: .idle,
                     result: resolveLyrics(track: track, record: record, anchor: anchor),
@@ -163,6 +175,8 @@ public final class RecognitionController {
                 ))
             case .failure(let error):
                 if let lrclibError = error as? LrclibRequestError, lrclibError.kind != .aborted {
+                    // The song is confirmed, without lyrics: an answer.
+                    self.answers += 1
                     self.setState(RecognitionViewState(
                         phase: .idle,
                         result: .lyricsUnavailable(track: track),

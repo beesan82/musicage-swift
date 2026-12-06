@@ -110,7 +110,10 @@ final class StageModel {
     /// outro, and an unconfirmed room with sound in it after
     /// `unconfirmedRetryDelayMs`. Guesses, rate-limited per song: a short
     /// gap, a sustained change of the sound, sound going on after the
-    /// outro. It only decides when to ask ShazamKit again; the stage
+    /// outro. The patrol: `followPatrolMs` after the last match ended
+    /// with a song confirmed and sound going on (the phone's SHSession
+    /// matches once per attempt, so nothing else would notice a track
+    /// that follows another with no gap). It only decides when to ask ShazamKit again; the stage
     /// keeps its song until a new answer is confirmed.
     @ObservationIgnored private let follower = SongFollower(
         retryUnconfirmedAfterMs: unconfirmedRetryDelayMs
@@ -122,10 +125,13 @@ final class StageModel {
     @ObservationIgnored private var shiftTrackId: String?
     @ObservationIgnored private var shiftCount = 0
     /// The track that was on stage when the running (or last) attempt was
-    /// started by a guess; nil when it was started by a sure reason. A
-    /// guess that fails leaves its song confirmed (Expo §10.1: a wrong
-    /// guess costs one match request and nothing else), so the retry rule
-    /// must not read that failure as an unconfirmed room.
+    /// started by a guess or the patrol; nil when it was started by a sure
+    /// reason. A guess or a patrol that fails leaves its song confirmed
+    /// (Expo §10.1: a wrong guess costs one match request and nothing
+    /// else), so the retry rule must not read that failure as an
+    /// unconfirmed room. For the patrol this also keeps its back-off: an
+    /// unanswered patrol doubles the next wait instead of turning the room
+    /// into an unconfirmed one that is retried every few seconds.
     @ObservationIgnored private var guessTrackId: String?
 
     @ObservationIgnored private var heardSound = false
@@ -558,6 +564,8 @@ final class StageModel {
             afterLyrics: afterLyrics,
             shiftCount: shiftCount,
             trackId: followTrackId(),
+            // The patrol's "was the last match answered" (acc7be9).
+            answers: controller.answers,
             recognizing: recognizing,
             // Always on while the mic is: with no recognize button the
             // old 曲の自動読み取り switch could only turn the app off, so
@@ -566,7 +574,7 @@ final class StageModel {
             enabled: hearing
         ))
         if let cue {
-            guessTrackId = cue.isGuess ? recognition.result?.track?.trackId : nil
+            guessTrackId = cue.asksAboutTheSongOnStage ? recognition.result?.track?.trackId : nil
             lastFollowCue = cue.rawValue
             controller.recognize()
         }
