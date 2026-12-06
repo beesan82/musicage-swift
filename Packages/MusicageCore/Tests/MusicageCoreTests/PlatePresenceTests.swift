@@ -136,7 +136,7 @@ final class PlatePresenceTests: XCTestCase {
         XCTAssertEqual(meterRuleHeight(value: 0, shape: 1, maxHeight: band), MeterConstants.baseHeight)
         XCTAssertEqual(meterRuleHeight(value: 1, shape: 1, maxHeight: band), band)
         XCTAssertEqual(meterRuleHeight(value: 0.5, shape: 1, maxHeight: band), MeterConstants.baseHeight + 53.0 / 2, accuracy: 1e-9)
-        for broken in [Double.nan, .infinity, -.infinity, 7, -3] {
+        for broken in [Double.nan, Double.infinity, -Double.infinity, 7, -3] as [Double] {
             let h = meterRuleHeight(value: broken, shape: 1, maxHeight: band)
             XCTAssertGreaterThanOrEqual(h, MeterConstants.baseHeight)
             XCTAssertLessThanOrEqual(h, band)

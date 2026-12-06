@@ -75,6 +75,10 @@ struct DrawGlyph {
     /// gradient runs over it (bodyTop...bodyFoot glyph sizes from the
     /// baseline). 0 where nothing reads it (the glyph spike).
     var sizePx: Double = 0
+    /// The build 15c line parts' per-glyph geometry (LineParts.withLineParts):
+    /// where track-in / track-out start, the breathe hold's letter-spacing,
+    /// condense's way to the block's centre line. Nil when the line uses none.
+    var part: GlyphPart? = nil
 }
 
 struct GlyphScene {

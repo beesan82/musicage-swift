@@ -52,6 +52,33 @@ public enum Placement: String, CaseIterable, Sendable {
 
 public enum Ornament: String, CaseIterable, Sendable {
     case none, rule, frame, grid, circle, numeral
+    /// Design spec §9.2 (build 15c): a colophon in the corner opposite the
+    /// line, the seigaiha wave pattern in the corner farthest from it.
+    case colophon, seigaiha
+}
+
+/// The camera over the type and its marks (design spec §9.2 item 10).
+/// `beatBreath`: the whole layer breathes a little on the beat. Set alike
+/// on every line of a section, never switched line by line.
+public enum Camera: String, CaseIterable, Sendable {
+    case none
+    case beatBreath = "beat-breath"
+}
+
+/// A reading set beside its base glyphs (design spec §9.2 item 8): code
+/// point indices into the line's trimmed text, `start` inclusive, `end`
+/// exclusive; `reading` is kana only. Build 15c carries the type only:
+/// nothing draws it yet (in Expo as here).
+public struct RubySpan: Equatable, Sendable {
+    public var start: Int
+    public var end: Int
+    public var reading: String
+
+    public init(start: Int, end: Int, reading: String) {
+        self.start = start
+        self.end = end
+        self.reading = reading
+    }
 }
 
 public enum TextureKind: String, CaseIterable, Sendable {
@@ -106,11 +133,18 @@ public struct LineDirection: Equatable, Sendable {
     public var accent: Bool
     public var ornament: Ornament
     public var placement: Placement?
+    /// How the line leaves (build 15c); `auto` follows from the entrance.
+    public var exit: LineExit
+    /// Readings for some of the line's glyphs; only with real reading data.
+    public var ruby: [RubySpan]?
+    /// Absent in Expo reads as `none`.
+    public var camera: Camera
 
     public init(
         font: FontKey, weight: FontWeight, size: DirectionSize, orientation: LineOrientationX,
         entrance: Entrance, hold: Hold, emphasis: [Int], accent: Bool, ornament: Ornament,
-        placement: Placement? = nil
+        placement: Placement? = nil, exit: LineExit = .auto, ruby: [RubySpan]? = nil,
+        camera: Camera = .none
     ) {
         self.font = font
         self.weight = weight
@@ -122,6 +156,9 @@ public struct LineDirection: Equatable, Sendable {
         self.accent = accent
         self.ornament = ornament
         self.placement = placement
+        self.exit = exit
+        self.ruby = ruby
+        self.camera = camera
     }
 }
 

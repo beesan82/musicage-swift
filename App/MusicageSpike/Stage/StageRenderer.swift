@@ -80,6 +80,21 @@ final class StageRenderer {
         /// nil for an xl line, a missing neighbour or a blank one.
         var prev: ContextScene?
         var next: ContextScene?
+        /// The build 15c line parts, laid out once with the line
+        /// (LyricStage.tsx, lineParts.ts). The placed glyphs: the
+        /// proof-delete slashes are cut from them when the line leaves.
+        var placed: [PlacedGlyph] = []
+        var fontFile: String = ""
+        /// How long the entrance runs (the beat period read once per line,
+        /// as Expo's kakejikuMs / furinStartMs): the scroll's roll, and
+        /// the start of the furin hold after it.
+        var entranceMs: Double = 0
+        /// furin: the thread up to the print area's top (nil without room).
+        var furinThread: FurinThread?
+        /// colophon / seigaiha in the corner away from the line; nil when
+        /// that corner is not free (nothing is printed).
+        var colophon: Colophon?
+        var seigaiha: Seigaiha?
     }
 
     /// A context line ready to draw: its glyphs and its accent rule.
@@ -109,6 +124,19 @@ final class StageRenderer {
         /// A leaving lyric line's hole in a back pattern, closing with its
         /// exit (Cutout.swift); nil for the clock and for an empty line.
         var hole: CutoutHole?
+        /// The build 15c named exit (proof-delete, condense) or `auto`.
+        var exit: LineExit = .auto
+        /// The exit's length, fixed when it begins (LyricStage.tsx reads
+        /// the period once, as the leaving hole does).
+        var durationMs: Double = 0
+        var bounds: SpikeRect = SpikeRect(x: 0, y: 0, width: 0, height: 0)
+        /// proof-delete: one slash per glyph, struck from the head.
+        var slashes: [ProofSlash] = []
+        /// A furin line leaves at the angle it hung at, about its pivot,
+        /// its thread going with it.
+        var furinDeg: Double = 0
+        var furinPivot: StagePoint?
+        var furinThread: FurinThread?
     }
 
     private var current: LineScene?
@@ -269,7 +297,7 @@ final class StageRenderer {
             // The meter is drawn first, under every glyph (LyricStage.tsx).
             drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
             if idleExiting != nil {
-                drawIdleExit(model: model, in: &context, palette: palette, now: now)
+                drawIdleExit(model: model, in: &context, palette: palette, now: now, reduceMotion: reduceMotion)
             }
             drawPlate(
                 model: model, kind: kind, in: &context, area: area, viewport: viewport,
@@ -363,20 +391,38 @@ final class StageRenderer {
         if current?.identity != identity {
             let periodMs = model.latestBeat.periodMs ?? 0
             if let old = current {
+                // The exit's length, read once as it begins; a named exit
+                // (proof-delete, condense) runs its own length.
+                let exitMs = Motion.exitDurationMs(
+                    old.direction.entrance, glyphCount: old.glyphs.count, periodMs: periodMs,
+                    exit: old.direction.exit
+                )
                 // The leaving line's hole closes with its exit (decision 6,
                 // M3); made once, as LyricStage.tsx's leavingHole.
                 let leavingHole: CutoutHole? = old.glyphs.isEmpty ? nil : CutoutHole(
                     key: old.identity, bounds: vizBox(old.bounds), motion: .close,
                     startMs: schedule.startedAtMs,
-                    durationMs: Motion.exitDurationMs(old.direction.entrance, glyphCount: old.glyphs.count, periodMs: periodMs)
+                    durationMs: exitMs
                 )
+                let vertical = old.direction.orientation == .vertical
+                let furin = old.direction.hold == .furin && !old.glyphs.isEmpty
                 exiting = ExitingScene(
                     glyphs: old.glyphs, entrance: old.direction.entrance,
                     exitStartMs: schedule.startedAtMs, seed: old.seed,
                     lineAccent: old.direction.accent,
                     emphasisOrders: old.emphasisOrders, emphasisCount: old.emphasisCount,
                     heavy: isHeavyFace(font: old.direction.font, weight: old.direction.weight),
-                    hole: leavingHole
+                    hole: leavingHole,
+                    exit: old.direction.exit,
+                    durationMs: exitMs,
+                    bounds: old.bounds,
+                    slashes: old.direction.exit == .proofDelete && !old.fontFile.isEmpty
+                        ? LineParts.proofSlashes(old.placed, vertical: vertical, measure: builder.glyphMeasure(file: old.fontFile))
+                        : [],
+                    furinDeg: furin && !reduceMotion
+                        ? LineParts.furinAngleDeg(elapsedMs: now - furinStartMs(old)) : 0,
+                    furinPivot: furin ? LineParts.furinPivot(bounds: old.bounds) : nil,
+                    furinThread: furin ? old.furinThread : nil
                 )
             }
             // The settings' size scale enters as a wider layout viewport:
@@ -385,10 +431,12 @@ final class StageRenderer {
             // The line and its context lines keep clear of the room its
             // ornament takes (Ornaments.tsx lineArea).
             let numeral = numeralMetrics(viewport: viewport)
-            let inner = lineArea(
+            let ornamentArea = lineArea(
                 area, ornament: lineDirection.ornament, orientation: lineDirection.orientation,
                 numeralAscent: numeral.ascent, numeralDescent: numeral.descent
             )
+            // A furin line also leaves room above it for its thread.
+            let inner = lineDirection.hold == .furin ? LineParts.furinArea(ornamentArea) : ornamentArea
             let scene = builder.lineScene(
                 text: lines[schedule.index].text,
                 direction: lineDirection,
@@ -446,13 +494,49 @@ final class StageRenderer {
                     ? 0
                     : Motion.entranceDurationMs(lineDirection.entrance, glyphCount: scene.glyphs.count, periodMs: periodMs)
             )
+            // The build 15c corner ornaments, set once per line: in the
+            // corner of the whole print area away from the line, standing
+            // clear of the foot meter at the bottom (CORNER_FOOT_ROOM).
+            let hasGlyphs = !scene.glyphs.isEmpty
+            let cornerFootRoom = MeterConstants.maxHeight + 8
+            var colophon: Colophon?
+            if hasGlyphs, lineDirection.ornament == .colophon {
+                let serial = lines.prefix(schedule.index + 1)
+                    .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                colophon = LineParts.colophonLayout(
+                    rows: LineParts.colophonRows(ColophonFacts(
+                        serial: serial, glyphCount: scene.glyphs.count,
+                        orientation: lineDirection.orientation, font: lineDirection.font
+                    )),
+                    bounds: scene.bounds, area: area, placement: lineDirection.placement,
+                    sizePx: viewport.width * DirectionSize.xs.ratio,
+                    measure: builder.glyphMeasure(file: builder.fontFile(.gothic, .regular)),
+                    footRoom: cornerFootRoom
+                )
+            }
+            let seigaiha: Seigaiha? = hasGlyphs && lineDirection.ornament == .seigaiha
+                ? LineParts.seigaihaLayout(
+                    bounds: scene.bounds, area: area, placement: lineDirection.placement,
+                    footRoom: cornerFootRoom
+                )
+                : nil
             current = LineScene(
                 identity: identity, glyphs: scene.glyphs, direction: lineDirection,
                 bounds: scene.bounds, hole: arrivingHole, sizePx: scene.sizePx,
                 startedAtMs: schedule.startedAtMs, anchorMs: anchor,
                 isDropLine: isDropLine, seed: Double(schedule.index + 1),
                 endsAtMs: endsAt, emphasisOrders: ranks.orders, emphasisCount: ranks.count,
-                prev: prevScene, next: nextScene
+                prev: prevScene, next: nextScene,
+                placed: scene.layout.glyphs,
+                fontFile: builder.fontFile(lineDirection.font, lineDirection.weight),
+                entranceMs: Motion.entranceDurationMs(
+                    isDropLine ? .drop : lineDirection.entrance,
+                    glyphCount: scene.glyphs.count, periodMs: periodMs
+                ),
+                furinThread: hasGlyphs && lineDirection.hold == .furin
+                    ? LineParts.furinThread(bounds: scene.bounds, area: area) : nil,
+                colophon: colophon,
+                seigaiha: seigaiha
             )
         }
         guard let scene = current else { return }
@@ -463,16 +547,49 @@ final class StageRenderer {
 
         // The idle clock scattering out under the drop's first line.
         if idleExiting != nil {
-            drawIdleExit(model: model, in: &context, palette: palette, now: now)
+            drawIdleExit(model: model, in: &context, palette: palette, now: now, reduceMotion: reduceMotion)
         }
+
+        // beat-breath (design spec §9.2 item 10, LineParts.tsx
+        // BeatBreathCamera): the lines and their marks grow by at most
+        // 0.8% (1.2% in a surge) on each beat head, about the lamp's
+        // centre (the line's own centre), settling with the pulse. Only
+        // while the line on stage asks for it; at rest in silence, on an
+        // untrusted grid and under reduced motion. The visualizer behind
+        // and the clock are not under it.
+        var stage = context
+        if !schedule.isEmpty, scene.direction.camera == .beatBreath, !reduceMotion {
+            let s = LineParts.beatBreathScale(
+                pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
+                surge: model.surgeValue, confidence: beat.confidence, silent: beat.silence
+            )
+            if s != 1 {
+                stage.translateBy(x: scene.bounds.midX, y: scene.bounds.midY)
+                stage.scaleBy(x: s, y: s)
+                stage.translateBy(x: -scene.bounds.midX, y: -scene.bounds.midY)
+            }
+        }
+        let ink = color(inks.ink)
+        let accent = color(inks.accent)
 
         // The exiting previous line.
         if let exiting {
-            let duration = Motion.exitDurationMs(exiting.entrance, glyphCount: exiting.glyphs.count, periodMs: beat.periodMs ?? 0)
+            let duration = exiting.durationMs
             let elapsed = now - exiting.exitStartMs
-            if duration > 0, elapsed < duration {
+            if duration > 0, elapsed < duration, !reduceMotion {
+                // furin: the thread goes with the line, over its exit.
+                if let thread = exiting.furinThread {
+                    var c = stage
+                    c.opacity = LineParts.furinThreadLeavingOpacity(elapsedMs: elapsed, durationMs: duration)
+                    c.stroke(threadPath(thread), with: .color(ink), lineWidth: LineParts.furinThreadWidth)
+                }
+                // A furin line leaves at the angle it hung at.
+                var leaving = stage
+                if let pivot = exiting.furinPivot, exiting.furinDeg != 0 {
+                    rotate(&leaving, degrees: exiting.furinDeg, about: pivot)
+                }
                 drawGlyphs(
-                    exiting.glyphs, in: &context,
+                    exiting.glyphs, in: &leaving,
                     fill: { _, glyph in
                         glyphFill(
                             inks: inks, withBody: true, glyphAccent: false,
@@ -492,10 +609,43 @@ final class StageRenderer {
                             periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
                             feel: direction.tempoFeel.factor, confidence: beat.confidence,
                             reducedMotion: reduceMotion, silent: beat.silence,
-                            seed: exiting.seed, exiting: true
+                            seed: exiting.seed, exiting: true, exit: exiting.exit,
+                            centerDx: glyph.part?.centerDx ?? 0
                         )
                     }
                 )
+                // proof-delete: the slashes over the leaving line, above its
+                // glyphs; each grows from its upper right end on its turn.
+                if !exiting.slashes.isEmpty {
+                    var marks = stage
+                    marks.opacity = LineParts.proofMarksOpacity(elapsedMs: elapsed, durationMs: duration)
+                    for slash in exiting.slashes {
+                        let p = LineParts.proofStrokeProgress(
+                            elapsedMs: elapsed, order: slash.order,
+                            glyphCount: exiting.slashes.count, durationMs: duration
+                        )
+                        if p <= 0 { continue }
+                        var path = Path()
+                        path.move(to: CGPoint(x: slash.from.x, y: slash.from.y))
+                        path.addLine(to: CGPoint(
+                            x: slash.from.x + (slash.to.x - slash.from.x) * p,
+                            y: slash.from.y + (slash.to.y - slash.from.y) * p
+                        ))
+                        marks.stroke(path, with: .color(accent), lineWidth: LineParts.proofSlashWidth)
+                    }
+                }
+                // condense: the rule the leaving line folds into.
+                if exiting.exit == .condense {
+                    let rule = LineParts.condenseRule(bounds: exiting.bounds, elapsedMs: elapsed, durationMs: duration)
+                    if rule.opacity > 0, rule.height > 0 {
+                        var c = stage
+                        c.opacity = rule.opacity
+                        c.fill(
+                            Path(CGRect(x: rule.x, y: rule.y, width: rule.width, height: rule.height)),
+                            with: .color(ink)
+                        )
+                    }
+                }
             } else if elapsed >= duration {
                 self.exiting = nil
             }
@@ -505,33 +655,33 @@ final class StageRenderer {
         // no context lines, no ornament (LyricStage.tsx: no scene).
         if schedule.isEmpty { return }
 
-        // Context lines (LyricStage.tsx contextLine): the neighbours in
-        // gothic xs at half strength, each with its 10x2 accent rule,
-        // fading in with the line.
-        if settings.showContextLines {
-            for neighbour in [scene.prev, scene.next] {
-                guard let neighbour else { continue }
-                drawContext(
-                    neighbour, in: &context, palette: palette, surge: model.surgeValue,
-                    elapsedMs: now - scene.startedAtMs, now: now,
-                    periodMs: beat.periodMs ?? 0, seed: scene.seed, reduceMotion: reduceMotion
-                )
-            }
-        }
-
         drawOrnament(
-            scene.direction, bounds: scene.bounds, in: &context, area: area,
+            scene.direction, bounds: scene.bounds, in: &stage, area: area,
             viewport: viewport, palette: palette, surge: model.surgeValue, bar: beat.bar
         )
 
+        // The build 15c marks around the line (LineParts.tsx), timed from
+        // its landing; under reduced motion they stand from the start.
+        let anchorMs = scene.anchorMs ?? scene.startedAtMs
+        let sinceAnchor = reduceMotion ? Double.infinity : now - anchorMs
+        drawCornerMarks(scene, in: &stage, sinceAnchorMs: sinceAnchor, ink: ink, accent: accent)
+        if let thread = scene.furinThread {
+            var c = stage
+            c.opacity = LineParts.furinThreadOpacity(elapsedMs: sinceAnchor)
+            c.stroke(threadPath(thread), with: .color(ink), lineWidth: LineParts.furinThreadWidth)
+        }
+
         let elapsed = scene.anchorMs.map { now - $0 } ?? (now - scene.startedAtMs)
         let anticipation = scene.anchorMs.map { max(0, $0 - scene.startedAtMs) } ?? 0
+        let lineEntrance: Entrance = scene.isDropLine ? .drop : scene.direction.entrance
         // The line's motion, shared by its glyphs and their glow so the
         // glow never detaches during an entrance (GlowLayer.tsx: the same
-        // glyphTransform, emphasized, never reduced, never leaving).
+        // glyphTransform, emphasized, never reduced, never leaving). The
+        // build 15c geometry rides on each glyph: where the tracking
+        // entrances start and the breathe hold's letter-spacing.
         let lineInput: (DrawGlyph, Bool) -> MotionInput = { glyph, glow in
             MotionInput(
-                entrance: scene.isDropLine ? .drop : scene.direction.entrance,
+                entrance: lineEntrance,
                 hold: scene.direction.hold,
                 elapsedMs: elapsed,
                 glyphIndex: glyph.index, glyphCount: scene.glyphs.count,
@@ -541,14 +691,39 @@ final class StageRenderer {
                 feel: direction.tempoFeel.factor, bar: beat.bar,
                 confidence: beat.confidence, reducedMotion: glow ? false : reduceMotion,
                 silent: beat.silence, seed: scene.seed,
-                anticipationMs: anticipation
+                anticipationMs: anticipation,
+                trackX: glyph.part?.trackX ?? 0, trackY: glyph.part?.trackY ?? 0,
+                emX: glyph.part?.emX ?? 0, emY: glyph.part?.emY ?? 0,
+                centerDx: glyph.part?.centerDx ?? 0
             )
+        }
+
+        // The line's own layers (its glow and its shadowed glyphs):
+        // kakejiku shows them only above the scroll's rod (a clip; the
+        // glyphs do not move), and a furin line swings them as one block
+        // about the middle of its top edge, inside the clip.
+        var lineContext = stage
+        let kakejiku = lineEntrance == .kakejiku && !reduceMotion
+        if kakejiku {
+            let revealY = LineParts.kakejikuRevealY(
+                bounds: scene.bounds, elapsedMs: now - anchorMs, durationMs: scene.entranceMs
+            )
+            if revealY < LineParts.kakejikuFar {
+                let far = LineParts.kakejikuFar
+                lineContext.clip(to: Path(CGRect(x: -far, y: -2 * far, width: 2 * far, height: 2 * far + revealY)))
+            }
+        }
+        if scene.direction.hold == .furin, !reduceMotion {
+            let deg = LineParts.furinAngleDeg(elapsedMs: now - furinStartMs(scene))
+            if deg != 0 {
+                rotate(&lineContext, degrees: deg, about: LineParts.furinPivot(bounds: scene.bounds))
+            }
         }
 
         // The surge glow on the emphasized glyphs (at most three), under
         // the line.
         drawGlow(
-            scene.glyphs, in: &context, model: model, inks: inks, now: now,
+            scene.glyphs, in: &lineContext, model: model, inks: inks, now: now,
             reduceMotion: reduceMotion, input: { lineInput($0, true) }
         )
         // The line on stage stands on a grounding shadow: the ground's
@@ -556,7 +731,7 @@ final class StageRenderer {
         // stage). Only this line has it — not the context lines, the
         // caption, or the line on its way out.
         let shadow = color(palette.background).opacity(lineShadowAlpha)
-        context.drawLayer { layer in
+        lineContext.drawLayer { layer in
             layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
             // An accent line's emphasized glyphs take the accent one after
             // another across the line (GlyphLayer.tsx emphasis migration).
@@ -577,6 +752,108 @@ final class StageRenderer {
                     ? heavyStroke(model: model, now: now) : nil,
                 input: { lineInput($0, false) }
             )
+        }
+
+        // kakejiku's rod: an accent bar with a knob on each end, rolling
+        // down the block as the line is let down, fading at the foot.
+        if kakejiku {
+            let since = now - anchorMs
+            let rodOpacity = LineParts.kakejikuRodOpacity(elapsedMs: since, durationMs: scene.entranceMs)
+            if rodOpacity > 0 {
+                let y = LineParts.kakejikuRodY(bounds: scene.bounds, elapsedMs: since, durationMs: scene.entranceMs)
+                let left = scene.bounds.x - LineParts.kakejikuRodOverhang
+                let right = scene.bounds.x + scene.bounds.width + LineParts.kakejikuRodOverhang
+                var rod = Path(CGRect(
+                    x: left, y: y - LineParts.kakejikuRodHeight / 2,
+                    width: right - left, height: LineParts.kakejikuRodHeight
+                ))
+                for x in [left - LineParts.kakejikuKnobWidth, right] {
+                    rod.addRect(CGRect(
+                        x: x, y: y - LineParts.kakejikuKnobHeight / 2,
+                        width: LineParts.kakejikuKnobWidth, height: LineParts.kakejikuKnobHeight
+                    ))
+                }
+                var c = stage
+                c.opacity = rodOpacity
+                c.fill(rod, with: .color(accent))
+            }
+        }
+
+        // Context lines (LyricStage.tsx contextLine): the neighbours in
+        // gothic xs at half strength, each with its 10x2 accent rule,
+        // fading in with the line. Drawn after the line, as in Expo.
+        if settings.showContextLines {
+            for neighbour in [scene.prev, scene.next] {
+                guard let neighbour else { continue }
+                drawContext(
+                    neighbour, in: &stage, palette: palette, surge: model.surgeValue,
+                    elapsedMs: now - scene.startedAtMs, now: now,
+                    periodMs: beat.periodMs ?? 0, seed: scene.seed, reduceMotion: reduceMotion
+                )
+            }
+        }
+    }
+
+    /// When a furin line's hold begins: the end of its entrance
+    /// (LyricStage.tsx furinStartMs).
+    private func furinStartMs(_ scene: LineScene) -> Double {
+        (scene.anchorMs ?? scene.startedAtMs) + scene.entranceMs
+    }
+
+    /// Turns everything drawn after this in `context` by `degrees` about
+    /// `pivot` (Skia's Group `origin`).
+    private func rotate(_ context: inout GraphicsContext, degrees: Double, about pivot: StagePoint) {
+        context.translateBy(x: pivot.x, y: pivot.y)
+        context.rotate(by: .degrees(degrees))
+        context.translateBy(x: -pivot.x, y: -pivot.y)
+    }
+
+    private func threadPath(_ thread: FurinThread) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: thread.x, y: thread.top))
+        path.addLine(to: CGPoint(x: thread.x, y: thread.bottom))
+        return path
+    }
+
+    /// colophon and seigaiha (LineParts.tsx ColophonMark, SeigaihaMark):
+    /// the colophon typed on one glyph every 40 ms, flat ink at 0.5; the
+    /// seigaiha's scales coming up rank by rank from the corner over
+    /// 600 ms, 1px lines in the ink at 0.25 (the accent at 0.3 on an
+    /// accent line). Both then stand still.
+    private func drawCornerMarks(
+        _ scene: LineScene, in context: inout GraphicsContext, sinceAnchorMs: Double,
+        ink: Color, accent: Color
+    ) {
+        if let colophon = scene.colophon {
+            let file = builder.fontFile(.gothic, .regular)
+            var c = context
+            c.opacity = LineParts.colophonOpacity
+            for glyph in colophon.glyphs
+            where LineParts.colophonGlyphOpacity(elapsedMs: sinceAnchorMs, order: glyph.order) > 0 {
+                drawRow(
+                    String(Character(glyph.scalar)), file: file, sizePx: colophon.sizePx,
+                    x: glyph.x, baseline: glyph.y, in: &c, color: ink
+                )
+            }
+        }
+        if let pattern = scene.seigaiha {
+            let accentLine = scene.direction.accent
+            let base = accentLine ? LineParts.seigaihaAccentOpacity : LineParts.seigaihaInkOpacity
+            for rank in 0..<pattern.rows {
+                let opacity = LineParts.seigaihaRankOpacity(elapsedMs: sinceAnchorMs, rank: rank, ranks: pattern.rows)
+                if opacity <= 0 { continue }
+                let points = LineParts.seigaihaSegments(pattern.scales, rank: rank)
+                var path = Path()
+                var i = 0
+                while i + 1 < points.count {
+                    path.move(to: CGPoint(x: points[i].x, y: points[i].y))
+                    path.addLine(to: CGPoint(x: points[i + 1].x, y: points[i + 1].y))
+                    i += 2
+                }
+                var c = context
+                c.opacity = base * opacity
+                c.stroke(path, with: .color(accentLine ? accent : ink), lineWidth: LineParts.seigaihaStroke)
+            }
         }
     }
 
@@ -758,6 +1035,9 @@ final class StageRenderer {
             )
             drawRow(text, file: file, sizePx: sizePx, x: numeral.textX, baseline: numeral.baseline, in: &context, color: accent)
             context.fill(Path(cgRect(numeral.rule)), with: .color(ink))
+        case .colophon, .seigaiha:
+            // Set in a corner away from the line (drawCornerMarks).
+            break
         case .none:
             break
         }
@@ -878,7 +1158,9 @@ final class StageRenderer {
 
     /// The idle clock's scatter exit, shared by every composition the
     /// drop can land on. Clears itself when the exit has run its course.
-    private func drawIdleExit(model: StageModel, in context: inout GraphicsContext, palette: Palette, now: Double) {
+    private func drawIdleExit(
+        model: StageModel, in context: inout GraphicsContext, palette: Palette, now: Double, reduceMotion: Bool
+    ) {
         guard let idleExiting else { return }
         let beat = model.latestBeat
         let duration = Motion.exitDurationMs(.scatter, glyphCount: idleExiting.glyphs.count, periodMs: beat.periodMs ?? 0)
@@ -909,6 +1191,9 @@ final class StageRenderer {
                         entrance: .scatter, elapsedMs: elapsed,
                         glyphIndex: glyph.index, glyphCount: idleExiting.glyphs.count,
                         timeMs: now, periodMs: beat.periodMs ?? 0,
+                        // Under reduced motion the clock is simply gone
+                        // (LyricStage.tsx skips the drop's scatter).
+                        reducedMotion: reduceMotion,
                         seed: idleExiting.seed, exiting: true
                     )
                 }
@@ -1401,6 +1686,11 @@ final class StageRenderer {
         // the exits derived from them. `glyph.pivot` is no longer read here.
         var c = context
         c.translateBy(x: glyph.x + transform.dx, y: glyph.y + transform.dy)
+        // condense's squeeze across the screen's x, about the origin,
+        // before the turn (GlyphLayer.tsx inserts scaleX there).
+        if transform.scaleX != 1 {
+            c.scaleBy(x: transform.scaleX, y: 1)
+        }
         let turnDeg = glyph.rotateDeg + transform.rotateDeg
         if turnDeg != 0 {
             c.rotate(by: .degrees(turnDeg))

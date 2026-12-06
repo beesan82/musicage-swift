@@ -61,26 +61,36 @@ final class StageSceneBuilder {
                 index: order,
                 count: layout.glyphs.count,
                 emphasized: layout.emphasized.contains(g.index),
-                sizePx: g.sizePx
+                sizePx: g.sizePx,
+                part: g.part
             )
         }
     }
 
-    /// Lays one lyric line out in the print area and builds its glyphs.
+    /// Lays one synced lyric line out in the print area and builds its
+    /// glyphs (LyricStage.tsx scene): micro typesetting on (design spec §9.3
+    /// rule 6, the synced line only), then the build 15c line parts'
+    /// per-glyph geometry when the direction uses one. `layout` is returned
+    /// too: the proof-delete slashes are cut from its placed glyphs.
     func lineScene(
         text: String,
         direction: LineDirection,
         viewportWidth: Double,
         area: PrintArea
-    ) -> (glyphs: [DrawGlyph], bounds: SpikeRect, sizePx: Double) {
+    ) -> (glyphs: [DrawGlyph], bounds: SpikeRect, sizePx: Double, layout: StageLayout.LineLayout) {
         let file = fontFile(direction.font, direction.weight)
-        let layout = StageLayout.layoutLine(
-            text: text,
+        let layout = LineParts.withLineParts(
+            StageLayout.layoutLine(
+                text: text,
+                direction: direction,
+                viewportWidth: viewportWidth,
+                measure: glyphMeasure(file: file),
+                area: area,
+                micro: true
+            ),
             direction: direction,
-            viewportWidth: viewportWidth,
-            measure: glyphMeasure(file: file),
             area: area
         )
-        return (drawGlyphs(layout: layout, file: file), layout.bounds, layout.sizePx)
+        return (drawGlyphs(layout: layout, file: file), layout.bounds, layout.sizePx, layout)
     }
 }

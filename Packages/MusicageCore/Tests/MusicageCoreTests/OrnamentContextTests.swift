@@ -31,10 +31,12 @@ private func innerArea(_ direction: LineDirection) -> PrintArea {
     )
 }
 
+/// The synced line is set with micro typesetting (design spec §9.3 rule 6),
+/// as the Expo tests' stageLayout sets it.
 private func stageLayout(_ text: String, _ direction: LineDirection) -> StageLayout.LineLayout {
     StageLayout.layoutLine(
         text: text, direction: direction, viewportWidth: stageViewport.width,
-        measure: jestMeasure, area: innerArea(direction)
+        measure: jestMeasure, area: innerArea(direction), micro: true
     )
 }
 
@@ -45,12 +47,13 @@ private struct Box {
     var bottom: Double
 }
 
+/// Each glyph at its own size (micro typesetting sets some above or below xs).
 private func boxOf(_ layout: ContextLineLayout) -> Box {
     Box(
         left: layout.glyphs.map(\.x).min() ?? 0,
-        right: layout.glyphs.map { $0.x + xs }.max() ?? 0,
-        top: layout.glyphs.map { $0.y - xs * 0.88 }.min() ?? 0,
-        bottom: layout.glyphs.map { $0.y + xs * 0.12 }.max() ?? 0
+        right: layout.glyphs.map { $0.x + $0.sizePx }.max() ?? 0,
+        top: layout.glyphs.map { $0.y - $0.sizePx * 0.88 }.min() ?? 0,
+        bottom: layout.glyphs.map { $0.y + $0.sizePx * 0.12 }.max() ?? 0
     )
 }
 
@@ -79,8 +82,39 @@ final class ContextLineTests: XCTestCase {
     func testGlyphsAreTheNeighbourTextAtGothicXs() throws {
         let prev = try XCTUnwrap(context(.prev, direction: line(.horizontal)).layout)
         XCTAssertEqual(prev.glyphs.map(\.scalar), Array(texts[0].unicodeScalars))
-        XCTAssertEqual(Set(prev.glyphs.map(\.sizePx)), [xs])
+        // Gothic xs, never enlarged for emphasis, with micro typesetting:
+        // 遠い灯の下で — the head glyph 1.18; の and the closing で, each
+        // right after a kanji, 0.78.
+        let h = MicroTypeConstants.headScale
+        let p = MicroTypeConstants.particleScale
+        let expected = [xs * h, xs, xs, xs * p, xs, xs * p]
+        XCTAssertEqual(prev.glyphs.count, expected.count)
+        for (got, want) in zip(prev.glyphs.map(\.sizePx), expected) {
+            XCTAssertEqual(got, want, accuracy: 1e-9)
+        }
         XCTAssertEqual(prev.sizePx, xs)
+    }
+
+    /// LyricStage.test.tsx: the previous and next lines of the rules' own
+    /// three-line song, at their micro typesetting sizes.
+    func testContextLineSizesFollowMicroTypesetting() throws {
+        let h = MicroTypeConstants.headScale
+        let p = MicroTypeConstants.particleScale
+        let bounds = SpikeRect(x: 100, y: 300, width: 120, height: 40)
+        let prev = try XCTUnwrap(contextLine(
+            text: "夜の底で", side: .prev, mainBounds: bounds, vertical: false,
+            viewportWidth: stageViewport.width, area: stageArea, measure: jestMeasure
+        ))
+        let next = try XCTUnwrap(contextLine(
+            text: "走れ！", side: .next, mainBounds: bounds, vertical: false,
+            viewportWidth: stageViewport.width, area: stageArea, measure: jestMeasure
+        ))
+        let prevWant = [xs * h, xs * p, xs, xs * p]
+        let nextWant = [xs * h, xs, xs]
+        XCTAssertEqual(prev.glyphs.count, prevWant.count)
+        XCTAssertEqual(next.glyphs.count, nextWant.count)
+        for (got, want) in zip(prev.glyphs.map(\.sizePx), prevWant) { XCTAssertEqual(got, want, accuracy: 1e-9) }
+        for (got, want) in zip(next.glyphs.map(\.sizePx), nextWant) { XCTAssertEqual(got, want, accuracy: 1e-9) }
     }
 
     func testBlankOrMissingNeighbourHasNoContextLine() {
@@ -317,7 +351,7 @@ final class OrnamentTests: XCTestCase {
                     assertInside(n.rule.x, n.rule.y, n.rule.x + n.rule.width, n.rule.y + n.rule.height, label + " numeral rule")
                     // The line starts below the numeral's block.
                     XCTAssertGreaterThanOrEqual(b.y, n.rule.y + n.rule.height + OrnamentConstants.numeralSpace - slack, label)
-                case .none:
+                case .none, .colophon, .seigaiha:
                     break
                 }
             }

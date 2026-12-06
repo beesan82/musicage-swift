@@ -80,7 +80,7 @@ final class BandMeterTests: XCTestCase {
         )
         XCTAssertEqual(meterRuleHeight(value: 2, shape: 1), MeterConstants.maxHeight)
         XCTAssertEqual(meterRuleHeight(value: -1, shape: 1), MeterConstants.baseHeight)
-        for value in [1e9, Double.infinity, -.infinity, .nan, -1e9] {
+        for value in [1e9, Double.infinity, -Double.infinity, Double.nan, -1e9] as [Double] {
             let h = meterRuleHeight(value: value, shape: 1)
             XCTAssertTrue(h.isFinite)
             XCTAssertGreaterThanOrEqual(h, MeterConstants.baseHeight)
@@ -190,7 +190,7 @@ final class BandMeterTests: XCTestCase {
             1 - MeterConstants.maxDtMs / MeterConstants.peakFallMs,
             accuracy: 1e-9
         )
-        for v in [Double.nan, .infinity, -.infinity, 7, -3] {
+        for v in [Double.nan, Double.infinity, -Double.infinity, 7, -3] as [Double] {
             let p = meterPeakFollow(peak: v, value: v, dtMs: frameMs)
             XCTAssertGreaterThanOrEqual(p, -1.0 / 30.0)
             XCTAssertLessThanOrEqual(p, 1)

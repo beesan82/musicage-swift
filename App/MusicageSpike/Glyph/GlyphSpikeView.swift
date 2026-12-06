@@ -104,6 +104,12 @@ struct GlyphLabView: View {
         case .scatter: return "scatter（散る）"
         case .trace: return "trace（なぞる）"
         case .gather: return "gather（集まる）"
+        // Build 15c. The lab has no clip and no per-glyph geometry: kakejiku
+        // shows as cut and the tracking entrances only ink in here; the
+        // stage draws them in full.
+        case .kakejiku: return "kakejiku（掛け軸）"
+        case .trackIn: return "track-in（字間が詰まる）"
+        case .trackOut: return "track-out（字間が開く）"
         }
     }
 

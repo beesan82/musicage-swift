@@ -1,10 +1,13 @@
 import Foundation
 
-// Full port of src/typesetting/motion.ts (Expo repo, commit 63e4e68): all
-// nine entrances, the exits derived from them, all five holds, the beat's
-// continuous pulse / phase derivation, the beat-head anticipation anchoring
-// of drop / rise, and the recognition drop's beat-head landing. Names and
-// constants are identical to the TypeScript.
+// Full port of src/typesetting/motion.ts (Expo repo, build 15c): all twelve
+// entrances (the nine of 63e4e68 plus kakejiku / track-in / track-out), the
+// exits derived from them and the two named exits (proof-delete,
+// condense), all six holds (furin and the letter-spacing breath of
+// breathe included), the beat's continuous pulse / phase derivation, the
+// beat-head anticipation anchoring of drop / rise, and the recognition
+// drop's beat-head landing. Names and constants are identical to the
+// TypeScript. The line parts' geometry and timing are LineParts.swift.
 
 public struct GlyphTransform: Equatable, Sendable {
     public var dx: Double
@@ -12,13 +15,21 @@ public struct GlyphTransform: Equatable, Sendable {
     public var scale: Double
     public var opacity: Double
     public var rotateDeg: Double
+    /// Horizontal squeeze on the screen's x axis, about the glyph's origin.
+    /// Only the `condense` exit sets it (the block folding to its centre
+    /// line); 1 otherwise.
+    public var scaleX: Double
 
-    public init(dx: Double = 0, dy: Double = 0, scale: Double = 1, opacity: Double = 1, rotateDeg: Double = 0) {
+    public init(
+        dx: Double = 0, dy: Double = 0, scale: Double = 1, opacity: Double = 1, rotateDeg: Double = 0,
+        scaleX: Double = 1
+    ) {
         self.dx = dx
         self.dy = dy
         self.scale = scale
         self.opacity = opacity
         self.rotateDeg = rotateDeg
+        self.scaleX = scaleX
     }
 
     public static let identity = GlyphTransform()
@@ -34,6 +45,11 @@ public enum Entrance: String, CaseIterable, Sendable {
     case print
     case gather
     case slide
+    // Design spec §9.2 (build 15c): the hanging scroll let down over the
+    // line, the letter-spacing closing in, the letter-spacing opening out.
+    case kakejiku
+    case trackIn = "track-in"
+    case trackOut = "track-out"
 }
 
 /// The exit is derived deterministically from how the line entered
@@ -48,12 +64,25 @@ public enum ExitKind: String, CaseIterable, Sendable {
     case slide
 }
 
+/// How the line leaves (design spec §9.2, build 15c). `auto`: the exit
+/// follows from the entrance. `proofDelete`: struck out glyph by glyph like
+/// a proof correction. `condense`: folded into one vertical rule.
+public enum LineExit: String, CaseIterable, Sendable {
+    case auto
+    case proofDelete = "proof-delete"
+    case condense
+}
+
 public enum Hold: String, CaseIterable, Sendable {
     case still
     case pulse
     case drift
     case shake
     case breathe
+    /// Design spec §9.2 (build 15c): the block hangs from a thread and
+    /// sways like the paper strip of a wind chime (the stage swings the
+    /// block; the glyphs themselves rest).
+    case furin
 }
 
 public struct MotionInput: Sendable {
@@ -78,6 +107,8 @@ public struct MotionInput: Sendable {
     public var bar: Int
     public var confidence: Double
     public var reducedMotion: Bool
+    /// True while the beat calls the room silent: the beat-driven holds
+    /// (pulse, shake, breathe) stand still; drift and furin go on.
     public var silent: Bool
     /// Deterministic per-line seed (line index + 1 on the stage).
     public var seed: Double
@@ -89,6 +120,18 @@ public struct MotionInput: Sendable {
     public var anticipationMs: Double
     /// True while this glyph's line is leaving.
     public var exiting: Bool
+    /// How the line leaves; only read while `exiting`.
+    public var exit: LineExit
+    /// Where the glyph starts a `track-in` / `track-out` entrance, px from
+    /// home (LineParts.withLineParts). 0 otherwise.
+    public var trackX: Double
+    public var trackY: Double
+    /// The glyph's displacement per 1em of extra letter-spacing, px: the
+    /// letter-spacing breath of `breathe`. 0: the glyph only breathes in scale.
+    public var emX: Double
+    public var emY: Double
+    /// From the glyph's origin to its block's centre x, px (`condense`).
+    public var centerDx: Double
 
     public init(
         entrance: Entrance = .cut,
@@ -110,7 +153,13 @@ public struct MotionInput: Sendable {
         seed: Double = 0,
         phaseOffset: Double = 0,
         anticipationMs: Double = 0,
-        exiting: Bool = false
+        exiting: Bool = false,
+        exit: LineExit = .auto,
+        trackX: Double = 0,
+        trackY: Double = 0,
+        emX: Double = 0,
+        emY: Double = 0,
+        centerDx: Double = 0
     ) {
         self.entrance = entrance
         self.hold = hold
@@ -132,6 +181,12 @@ public struct MotionInput: Sendable {
         self.phaseOffset = phaseOffset
         self.anticipationMs = anticipationMs
         self.exiting = exiting
+        self.exit = exit
+        self.trackX = trackX
+        self.trackY = trackY
+        self.emX = emX
+        self.emY = emY
+        self.centerDx = centerDx
     }
 }
 
@@ -151,6 +206,12 @@ public enum Motion {
         case .print: return 160
         case .gather: return 700
         case .slide: return 360
+        // Design spec §9.2 (build 15c). kakejiku: the rod's roll down the
+        // block (two beats at most on a grid, see entranceDurationMs); the
+        // tracking entrances: the whole line at once.
+        case .kakejiku: return 800
+        case .trackIn: return 600
+        case .trackOut: return 500
         }
     }
 
@@ -165,9 +226,22 @@ public enum Motion {
     static let slideSpreadMaxMs: Double = 600
     static let slideDistance: Double = 56
     static let slideExitDistance: Double = 48
+    /// track-out has no fade of its own in the spec: the closed-up line inks
+    /// in over this long.
+    static let trackOutInkMs: Double = 200
+    /// kakejiku: on a beat grid the rod is down within this many beats.
+    static let kakejikuMaxBeats: Double = 2
+    /// breathe (design spec §9.2 item 3): the scale breathes within ±1.5%
+    /// and the letter-spacing within ±4% of the advance, in the same phase.
+    /// Neither amplitude listens to the room. Off the grid the cycle is a
+    /// fixed 4 s.
+    static let breatheScale: Double = 0.015
+    static let breatheFreePeriodMs: Double = 4000
     static let scatterWideGlyphCount = 8
     static let exitTraceStaggerMs: Double = 45
     static let exitTraceRampMs: Double = 110
+    /// proof-delete and condense run this long without a beat grid.
+    public static let partExitMs: Double = 480
     static let pulseDecayMs: Double = 120
     static let anticipationStart: Double = 0.85
     static let anticipationDepth: Double = 0.02
@@ -203,7 +277,7 @@ public enum Motion {
             return cappedStagger(step: printStaggerMs, spreadMax: printSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
         case .slide:
             return cappedStagger(step: slideStaggerMs, spreadMax: slideSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
-        case .cut, .drop, .rise, .fade, .gather:
+        case .cut, .drop, .rise, .fade, .gather, .kakejiku, .trackIn, .trackOut:
             return 0
         }
     }
@@ -236,15 +310,24 @@ public enum Motion {
         case .rise: return .rise
         case .scatter, .gather: return .scatter
         case .trace, .print: return .trace
-        case .fade: return .fade
+        // The build 15c entrances have no exit of their own to mirror: the
+        // line fades unless its direction names an exit.
+        case .fade, .kakejiku, .trackIn, .trackOut: return .fade
         case .cut: return .cut
         case .slide: return .slide
         }
     }
 
     /// How long an exit runs. Exits converge within one beat when a beat
-    /// grid exists (the natural duration is capped at the period).
-    public static func exitDurationMs(_ entrance: Entrance, glyphCount: Int, periodMs: Double) -> Double {
+    /// grid exists (the natural duration is capped at the period). A named
+    /// exit (proof-delete, condense) runs whatever the entrance was, a
+    /// `cut` line's too.
+    public static func exitDurationMs(
+        _ entrance: Entrance, glyphCount: Int, periodMs: Double, exit: LineExit = .auto
+    ) -> Double {
+        if exit == .proofDelete || exit == .condense {
+            return periodMs > 0 && periodMs < partExitMs ? periodMs : partExitMs
+        }
         let natural: Double
         switch exitForEntrance(entrance) {
         case .cut:
@@ -276,8 +359,29 @@ public enum Motion {
     /// the exit began. A negative elapsed holds the glyph exactly in place.
     static func exitTransform(_ input: MotionInput) -> GlyphTransform {
         if input.elapsedMs < 0 { return .identity }
-        let duration = exitDurationMs(input.entrance, glyphCount: input.glyphCount, periodMs: input.periodMs)
+        let exit = input.exit
+        let duration = exitDurationMs(input.entrance, glyphCount: input.glyphCount, periodMs: input.periodMs, exit: exit)
         if duration <= 0 { return GlyphTransform(opacity: 0) }
+        if exit == .proofDelete {
+            // Struck out from the head of the line: the glyph stays put and
+            // fades under its slash (the stage draws the slashes on the
+            // same timing).
+            return GlyphTransform(opacity: LineParts.proofGlyphOpacity(
+                elapsedMs: input.elapsedMs, order: input.glyphIndex,
+                glyphCount: input.glyphCount, durationMs: duration
+            ))
+        }
+        if exit == .condense {
+            // Folded to the block's centre line: squeezed across, thinning
+            // out. The squeeze is about the glyph's own origin, so the
+            // origin is carried toward the centre line by the same factor.
+            let scaleX = LineParts.condenseScaleX(elapsedMs: input.elapsedMs, durationMs: duration)
+            return GlyphTransform(
+                dx: input.centerDx * (1 - scaleX) + 0,
+                opacity: LineParts.condenseGlyphOpacity(elapsedMs: input.elapsedMs, durationMs: duration),
+                scaleX: scaleX
+            )
+        }
         let p = clamp01(input.elapsedMs / duration)
         switch exitForEntrance(input.entrance) {
         case .fall:
@@ -305,8 +409,14 @@ public enum Motion {
     }
 
     /// How long an entrance runs for the whole line: the duration plus the
-    /// last glyph's stagger.
+    /// last glyph's stagger. kakejiku: the rod's fixed roll, or two beats
+    /// when that is shorter.
     public static func entranceDurationMs(_ entrance: Entrance, glyphCount: Int, periodMs: Double = 0) -> Double {
+        if entrance == .kakejiku {
+            let natural = entranceDurationMsBase(.kakejiku)
+            let cap = kakejikuMaxBeats * periodMs
+            return periodMs > 0 && cap < natural ? cap : natural
+        }
         let last = glyphCount > 0 ? glyphCount - 1 : 0
         return entranceDurationMsBase(entrance) + staggerMs(entrance, glyphIndex: last, glyphCount: glyphCount, periodMs: periodMs)
     }
@@ -352,7 +462,8 @@ public enum Motion {
         let entrance = input.entrance
         let elapsedMs = input.elapsedMs
         let glyphIndex = input.glyphIndex
-        if entrance == .drop || entrance == .rise {
+        switch entrance {
+        case .drop, .rise:
             let duration = entranceDurationMsBase(entrance)
             var s: Double
             if input.anticipationMs > 0 {
@@ -370,7 +481,7 @@ public enum Motion {
             }
             dy = (entrance == .drop ? -40 : 24) * (1 - s)
             opacity = clamp01(s)
-        } else if entrance == .scatter {
+        case .scatter:
             let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let s = spring((elapsedMs - delay) / entranceDurationMsBase(.scatter))
             let r = 1 - s
@@ -378,17 +489,17 @@ public enum Motion {
             dy = 30 * hashSigned(input.seed, Double(glyphIndex * 3 + 2)) * r
             rotateDeg = 12 * hashSigned(input.seed, Double(glyphIndex * 3 + 3)) * r
             opacity = clamp01(s)
-        } else if entrance == .trace {
+        case .trace:
             let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             opacity = clamp01((elapsedMs - delay) / traceRampMs)
-        } else if entrance == .fade {
+        case .fade:
             opacity = clamp01(elapsedMs / entranceDurationMsBase(.fade))
-        } else if entrance == .print {
+        case .print:
             let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let local = clamp01((elapsedMs - delay) / entranceDurationMsBase(.print))
             scale = 1 + printPress * (1 - easeOut(local))
             opacity = local
-        } else if entrance == .gather {
+        case .gather:
             // All at once, each glyph from its own direction, on the same spring.
             let s = spring(elapsedMs / entranceDurationMsBase(.gather))
             let r = 1 - s
@@ -396,11 +507,23 @@ public enum Motion {
             dx = gatherDistance * cos(angle) * r
             dy = gatherDistance * sin(angle) * r
             opacity = clamp01(s)
-        } else if entrance == .slide {
+        case .slide:
             let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let e = easeOut(clamp01((elapsedMs - delay) / entranceDurationMsBase(.slide)))
             dx = -slideDistance * (1 - e)
             opacity = e
+        case .trackIn, .trackOut:
+            // The letter-spacing comes home, every glyph at once and none
+            // changing size: track-in closes from wide open as it inks in,
+            // track-out opens from just short of touching.
+            let e = easeOut(clamp01(elapsedMs / entranceDurationMsBase(entrance)))
+            dx = input.trackX * (1 - e)
+            dy = input.trackY * (1 - e)
+            opacity = entrance == .trackIn ? e : clamp01(elapsedMs / trackOutInkMs)
+        case .kakejiku, .cut:
+            // kakejiku: the glyphs neither move nor fade; the stage reveals
+            // them under the rod with a clip.
+            break
         }
 
         if input.hold != .still,
@@ -410,7 +533,7 @@ public enum Motion {
             let damp = input.confidence < 0.5 ? 0.25 : 1
             let phase = derivePhase(timeMs: input.timeMs, nextBeatAtMs: input.nextBeatAtMs, periodMs: input.periodMs)
             let hold = input.hold
-            if input.silent && hold != .drift {
+            if input.silent && hold != .drift && hold != .furin {
                 // A silent room: the beat-driven holds rest at identity.
             } else if hold == .pulse {
                 // The character wave: the pulse travels across the line over one beat.
@@ -431,8 +554,21 @@ public enum Motion {
                     dy = 1.5 * hashSigned(k + 0.5, step + 101) * damp
                 }
             } else if hold == .breathe {
-                let cycle = (Double(input.bar % 2) + phase) / 2 + input.phaseOffset
-                scale = 1 + (0.02 + 0.02 * input.low) * damp * sin(2 * Double.pi * cycle)
+                // Two bars a breath on a grid the engine trusts; a fixed 4 s
+                // otherwise (a wall-clock breath claims nothing about the
+                // beat, so it is not damped). The scale and the
+                // letter-spacing breathe in the same phase.
+                let onGrid = input.periodMs > 0 && input.nextBeatAtMs > 0 && input.confidence >= 0.5
+                let cycle = (onGrid
+                    ? (Double(input.bar % 2) + phase) / 2
+                    : input.timeMs / breatheFreePeriodMs) + input.phaseOffset
+                let wave = sin(2 * Double.pi * cycle)
+                scale = 1 + breatheScale * wave
+                dx = input.emX * LineParts.breatheTrackingEm * wave
+                dy = input.emY * LineParts.breatheTrackingEm * wave
+            } else if hold == .furin {
+                // The stage sways the whole block about its pivot; the
+                // glyphs themselves rest.
             } else if hold == .drift {
                 let amplitude = 2 + 4 * input.low
                 dx = amplitude * sin(elapsedMs / 1300 + Double(glyphIndex) * 1.7 + input.seed)
@@ -440,6 +576,7 @@ public enum Motion {
             }
         }
 
-        return GlyphTransform(dx: dx, dy: dy, scale: scale, opacity: opacity, rotateDeg: rotateDeg)
+        // `+ 0` normalises -0 to 0.
+        return GlyphTransform(dx: dx + 0, dy: dy + 0, scale: scale, opacity: opacity, rotateDeg: rotateDeg + 0)
     }
 }

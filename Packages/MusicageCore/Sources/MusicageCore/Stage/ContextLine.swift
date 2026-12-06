@@ -36,7 +36,8 @@ public enum ContextSide: Equatable, Sendable {
 }
 
 public struct ContextLineLayout: Equatable, Sendable {
-    /// The glyphs, baseline origins, all upright at `sizePx`.
+    /// The glyphs, baseline origins, all upright, each at its own size
+    /// (`sizePx` times its micro typesetting scale).
     public var glyphs: [PlacedGlyph]
     /// The accent rule: after the last glyph (prev) or before the first
     /// (next).
@@ -61,7 +62,13 @@ public func contextLine(
     if trimmed.isEmpty { return nil }
     let chars = Array(trimmed.unicodeScalars)
     let sizePx = viewportWidth * DirectionSize.xs.ratio
-    let first = measure(chars[0], sizePx)
+    // Micro typesetting (design spec §9.3 rule 6) as on the line itself; a
+    // context line has no emphasis. The row's height is taken at the
+    // largest size it sets a glyph at, so an enlarged glyph stays inside
+    // the block.
+    let micro = microTypeset(chars, emphasized: { _ in false })
+    let largest = micro.map(\.scale).max() ?? 1
+    let first = measure(chars[0], sizePx * largest)
     let ascent = first.ascent
     let descent = first.descent
     let ruleSpan = ContextLineConstants.ruleWidth + ContextLineConstants.ruleGap
@@ -83,6 +90,7 @@ public func contextLine(
         var scalar: Unicode.Scalar
         var index: Int
         var offset: Double
+        var sizePx: Double
         var metrics: GlyphMetrics
     }
     struct Row {
@@ -92,9 +100,12 @@ public func contextLine(
     }
     var rows: [Row] = [Row()]
     for (index, scalar) in chars.enumerated() {
-        let metrics = measure(scalar, sizePx)
+        let m = micro[index]
+        let glyphPx = sizePx * m.scale
+        let metrics = measure(scalar, glyphPx)
         let advance = metrics.advance
-        if rows[rows.count - 1].cursor > 0 && rows[rows.count - 1].cursor + advance > maxWidth {
+        let lead = m.leadEm * sizePx
+        if rows[rows.count - 1].cursor > 0 && rows[rows.count - 1].cursor + lead + advance > maxWidth {
             rows.append(Row())
         }
         let last = rows.count - 1
@@ -102,9 +113,11 @@ public func contextLine(
             if rows[last].cursor > 0 { rows[last].cursor += advance }
             continue
         }
-        rows[last].glyphs.append(RowGlyph(scalar: scalar, index: index, offset: rows[last].cursor, metrics: metrics))
-        rows[last].cursor += advance
-        rows[last].width = rows[last].cursor
+        let offset = rows[last].cursor > 0 ? rows[last].cursor + lead : 0
+        rows[last].glyphs.append(RowGlyph(scalar: scalar, index: index, offset: offset, sizePx: glyphPx, metrics: metrics))
+        rows[last].cursor = offset + advance * m.track
+        // The row ends at its last glyph's full advance, not its tightened one.
+        rows[last].width = offset + advance
     }
     let pitch = sizePx * ContextLineConstants.rowGap
     let blockWidth = (rows.map(\.width).max() ?? 0) + ruleSpan
@@ -132,7 +145,7 @@ public func contextLine(
         for g in row.glyphs {
             glyphs.append(PlacedGlyph(
                 scalar: g.scalar, index: g.index, x: rowLeft + g.offset, y: baseline,
-                rotateDeg: 0, sizePx: sizePx, metrics: g.metrics
+                rotateDeg: 0, sizePx: g.sizePx, metrics: g.metrics
             ))
         }
     }

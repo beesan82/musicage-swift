@@ -1,9 +1,11 @@
 import Foundation
 
-// Full port of src/typesetting/layout.ts (Expo repo, commit 63e4e68):
+// Full port of src/typesetting/layout.ts (Expo repo, build 15c / 15d-2):
 // printArea, and layoutLine with its size step-down (a line needing more
 // than two columns / rows is retried one size smaller, down to xs),
-// per-glyph emphasis sizing, greedy wrap, and placement of the whole block.
+// per-glyph emphasis sizing, micro typesetting (MicroType.swift, on the
+// synced line only), greedy wrap, and placement of the whole block. Each
+// glyph carries its column / row (`line`) for the line parts.
 // Coordinates: canvas points, y grows downward, a glyph's (x, y) is its
 // baseline origin, `ascent` is negative.
 
@@ -79,6 +81,10 @@ public enum StageLayout {
         var space: Bool
         var emphasized: Bool
         var sizePx: Double
+        /// Micro typesetting's advance multiplier (1 without it).
+        var track: Double
+        /// Micro typesetting's space before the glyph, px (0 without it).
+        var lead: Double
         var metrics: GlyphMetrics
     }
 
@@ -88,17 +94,27 @@ public enum StageLayout {
         var offset: Double
     }
 
+    /// `micro`: micro typesetting (design spec §9.3 rule 6). Only the synced
+    /// lyric stage's line asks for it; the nameplate, the lyric sheet and
+    /// the clock leave it off. Wrapping and the size step are judged on the
+    /// glyphs as micro typesetting sets them.
     public static func layoutLine(
         text: String,
         direction: LineDirection,
         viewportWidth: Double,
         measure: GlyphMeasure,
-        area: PrintArea
+        area: PrintArea,
+        micro: Bool = false
     ) -> LineLayout {
         let chars = Array(text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars)
+        let emphasis = Set(direction.emphasis)
+        let microGlyphs: [MicroGlyph]? = micro ? microTypeset(chars, emphasized: { emphasis.contains($0) }) : nil
         var step = direction.size.orderIndex
         while true {
-            let layout = layoutAtSize(chars: chars, direction: direction, viewportWidth: viewportWidth, measure: measure, area: area, step: step)
+            let layout = layoutAtSize(
+                chars: chars, direction: direction, viewportWidth: viewportWidth, measure: measure,
+                area: area, step: step, micro: microGlyphs
+            )
             if layout.columns <= maxWrappedLines || step == 0 {
                 return placeBlock(layout, placement: direction.placement, area: area)
             }
@@ -136,7 +152,8 @@ public enum StageLayout {
         viewportWidth: Double,
         measure: GlyphMeasure,
         area: PrintArea,
-        step: Int
+        step: Int,
+        micro: [MicroGlyph]?
     ) -> LineLayout {
         let size = DirectionSize.order[step]
         let sizePx = viewportWidth * size.ratio
@@ -144,13 +161,16 @@ public enum StageLayout {
         let emphasis = Set(direction.emphasis)
         let cells: [Cell] = chars.enumerated().map { index, scalar in
             let emphasized = emphasis.contains(index)
-            let cellPx = emphasized ? emphasisPx : sizePx
+            let m: MicroGlyph = micro.map { index < $0.count ? $0[index] : .plain } ?? .plain
+            let cellPx = emphasized ? emphasisPx : sizePx * m.scale
             return Cell(
                 scalar: scalar,
                 index: index,
                 space: CharacterSet.whitespacesAndNewlines.contains(scalar),
                 emphasized: emphasized,
                 sizePx: cellPx,
+                track: m.track,
+                lead: m.leadEm * sizePx,
                 metrics: measure(scalar, cellPx)
             )
         }
@@ -175,7 +195,7 @@ public enum StageLayout {
                 let centerX = (area.left + area.right) / 2 - Double(slot.line) * sizePx * columnGap
                 let cellTop = top + slot.offset
                 let o = VerticalRules.verticalOrigin(cell.scalar, metrics: cell.metrics, sizePx: cell.sizePx, centerX: centerX, cellTop: cellTop)
-                glyphs.append(PlacedGlyph(scalar: cell.scalar, index: cell.index, x: o.x, y: o.y, rotateDeg: o.rotateDeg, sizePx: cell.sizePx, metrics: cell.metrics))
+                glyphs.append(PlacedGlyph(scalar: cell.scalar, index: cell.index, x: o.x, y: o.y, rotateDeg: o.rotateDeg, sizePx: cell.sizePx, metrics: cell.metrics, line: slot.line))
                 boxes.append(SpikeRect(x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height: cell.sizePx))
             }
         } else {
@@ -187,7 +207,7 @@ public enum StageLayout {
                 let cell = slot.cell
                 let x = area.left + slot.offset
                 let y = firstBaseline + Double(slot.line) * sizePx * rowGap
-                glyphs.append(PlacedGlyph(scalar: cell.scalar, index: cell.index, x: x, y: y, rotateDeg: 0, sizePx: cell.sizePx, metrics: cell.metrics))
+                glyphs.append(PlacedGlyph(scalar: cell.scalar, index: cell.index, x: x, y: y, rotateDeg: 0, sizePx: cell.sizePx, metrics: cell.metrics, line: slot.line))
                 boxes.append(SpikeRect(x: x, y: y + cell.metrics.ascent, width: cell.metrics.advance, height: cell.metrics.descent - cell.metrics.ascent))
             }
         }
@@ -202,14 +222,17 @@ public enum StageLayout {
 
     /// Greedy wrap: a cell that would overflow `limit` starts the next line.
     /// Spaces keep their extent but are not returned, and a space that lands
-    /// at the start of a wrapped line is dropped.
+    /// at the start of a wrapped line is dropped. With micro typesetting a
+    /// cell moves the cursor on by its tightened extent (`extent * track`)
+    /// after its `lead`, but must fit whole (`lead + extent`) to stay on the
+    /// line; a lead that would open a wrapped line is dropped.
     private static func wrap(cells: [Cell], extentOf: (Cell) -> Double, limit: Double) -> [Slot] {
         var slots: [Slot] = []
         var line = 0
         var cursor: Double = 0
         for cell in cells {
             let extent = extentOf(cell)
-            if cursor > 0 && cursor + extent > limit + epsilon {
+            if cursor > 0 && cursor + cell.lead + extent > limit + epsilon {
                 line += 1
                 cursor = 0
             }
@@ -217,8 +240,9 @@ public enum StageLayout {
                 if cursor > 0 { cursor += extent }
                 continue
             }
-            slots.append(Slot(cell: cell, line: line, offset: cursor))
-            cursor += extent
+            let offset = cursor > 0 ? cursor + cell.lead : 0
+            slots.append(Slot(cell: cell, line: line, offset: offset))
+            cursor = offset + extent * cell.track
         }
         return slots
     }

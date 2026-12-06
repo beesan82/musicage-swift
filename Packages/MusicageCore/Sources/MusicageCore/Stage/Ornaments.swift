@@ -85,7 +85,9 @@ public func ornamentReach(
         let block = -numeralAscent + numeralDescent
             + OrnamentConstants.numeralRuleGap + OrnamentConstants.numeralRuleHeight
         return OrnamentReach(top: block + OrnamentConstants.numeralSpace)
-    case .none, .grid, .circle:
+    // The colophon and the seigaiha take a corner away from the line
+    // (LineParts.swift), not room around it.
+    case .none, .grid, .circle, .colophon, .seigaiha:
         return .none
     }
 }

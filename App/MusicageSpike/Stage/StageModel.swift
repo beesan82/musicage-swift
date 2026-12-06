@@ -39,6 +39,23 @@ final class StageModel {
     /// The beat, published on a new pulse head or at most every 60 ms.
     private(set) var beat: BeatState = .quiet
     private(set) var direction: SongDirection?
+    /// Development only (the settings sheet's development block, not
+    /// saved): the build 15c line parts tried over the recognized song's
+    /// lines in turn (LinePartsSampler.swift), as Expo shows them through
+    /// its fixture song. The rule director never picks them.
+    var linePartsSampler = false {
+        didSet { applyDirection() }
+    }
+    /// The rules' direction and the lines it was made for, before the
+    /// sampler.
+    @ObservationIgnored private var rulesDirection: SongDirection?
+    @ObservationIgnored private var directionLines: [String] = []
+
+    private func applyDirection() {
+        direction = linePartsSampler
+            ? rulesDirection.map { sampleLineParts($0, lines: directionLines) }
+            : rulesDirection
+    }
     private(set) var schedule: ScheduledLine?
     /// The synced song goes on (useStageSource.ts `goesOn`, decision 5):
     /// neither a room quiet for silenceRearmMs nor past the outro. With an
@@ -470,7 +487,9 @@ final class StageModel {
         }
         if newDirectionKey != directionKey {
             directionKey = newDirectionKey
-            direction = track.map { directSongByRules(lines: lines, seed: "\($0.artist)/\($0.title)") }
+            rulesDirection = track.map { directSongByRules(lines: lines, seed: "\($0.artist)/\($0.title)") }
+            directionLines = lines
+            applyDirection()
         }
 
         // The recognition drop: once per new trackId. A re-anchor of the

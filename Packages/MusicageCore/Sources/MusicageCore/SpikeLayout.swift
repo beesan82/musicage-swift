@@ -41,6 +41,33 @@ public struct PlacedGlyph: Equatable, Sendable {
     public var rotateDeg: Double
     public var sizePx: Double
     public var metrics: GlyphMetrics
+    /// Which column (vertical) or row (horizontal) of its line the glyph is
+    /// in, 0 first (layout.ts `line`). The line parts group glyphs by it.
+    public var line: Int = 0
+    /// What the build 15c line parts need to know about this glyph
+    /// (LineParts.withLineParts); nil on every glyph that takes no part.
+    public var part: GlyphPart? = nil
+}
+
+/// Per-glyph geometry of the build 15c line parts (layout.ts GlyphPart).
+public struct GlyphPart: Equatable, Sendable {
+    /// Displacement, px, at the start of `track-in` / `track-out`; 0 otherwise.
+    public var trackX: Double
+    public var trackY: Double
+    /// Displacement, px, per 1em of extra letter-spacing spread about the
+    /// row's centre (`breathe`).
+    public var emX: Double
+    public var emY: Double
+    /// From the glyph's origin to the block's centre x, px (`condense`).
+    public var centerDx: Double
+
+    public init(trackX: Double, trackY: Double, emX: Double, emY: Double, centerDx: Double) {
+        self.trackX = trackX
+        self.trackY = trackY
+        self.emX = emX
+        self.emY = emY
+        self.centerDx = centerDx
+    }
 }
 
 public struct SpikeRect: Equatable, Sendable {

@@ -81,7 +81,10 @@ final class BarsBoldTests: XCTestCase {
             meterPeakHeld(heldMs: 10_000, peak: 0.5, value: 0.2, dtMs: frameMs),
             MeterConstants.peakHoldMs + MeterConstants.maxDtMs
         )
-        for broken in [Double.nan, -5, -.infinity] {
+        // Spelled out: `-.infinity` beside integer literals is ambiguous to
+        // the type checker (BRIEF13's compile failure at this line).
+        let brokenValues: [Double] = [Double.nan, -5, -Double.infinity]
+        for broken in brokenValues {
             XCTAssertEqual(meterPeakHeld(heldMs: broken, peak: 0.5, value: 0.2, dtMs: 10), 10)
         }
         XCTAssertEqual(meterPeakHeld(heldMs: 120, peak: 0.5, value: 0.2, dtMs: .nan), 120)
@@ -143,7 +146,8 @@ final class BarsBoldTests: XCTestCase {
             meterPeaksFrame([.nan, .nan], count: 1, low: 0.3, mid: 0.3, high: 0.3, shapes: [1], dtMs: frameMs)
         )
         XCTAssertEqual(clean, [0.3, 0])
-        for v in [Double.infinity, -.infinity, 7, -3] {
+        let extremes: [Double] = [Double.infinity, -Double.infinity, 7, -3]
+        for v in extremes {
             let out = try XCTUnwrap(
                 meterPeaksFrame([v, v], count: 1, low: 0.3, mid: 0.3, high: 0.3, shapes: [1], dtMs: frameMs)
             )

@@ -135,7 +135,7 @@ final class NameplateMeterTests: XCTestCase {
         XCTAssertEqual(meterRuleHeight(value: 0, shape: 1, maxHeight: h), MeterConstants.baseHeight)
         XCTAssertEqual(meterRuleHeight(value: 1, shape: 1, maxHeight: h), h)
         XCTAssertEqual(meterRuleHeight(value: 0.5, shape: 1, maxHeight: h), MeterConstants.baseHeight + 53.0 / 2, accuracy: 1e-9)
-        for broken in [Double.nan, .infinity, -.infinity, 7, -3] {
+        for broken in [Double.nan, Double.infinity, -Double.infinity, 7, -3] as [Double] {
             let v = meterRuleHeight(value: broken, shape: 1, maxHeight: h)
             XCTAssertGreaterThanOrEqual(v, MeterConstants.baseHeight)
             XCTAssertLessThanOrEqual(v, h)

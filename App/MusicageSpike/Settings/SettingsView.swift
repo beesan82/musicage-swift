@@ -85,6 +85,15 @@ struct SettingsView: View {
                         }
                     }
                     if let model {
+                        // The build 15c line parts tried over the song in
+                        // turn (LinePartsSampler.swift); from the next line on.
+                        Toggle("15c の部品を順に試す", isOn: Binding(
+                            get: { model.linePartsSampler },
+                            set: { model.linePartsSampler = $0 }
+                        ))
+                        .font(chromeFont(weight: .regular, size: 14))
+                        .foregroundStyle(theme.ink)
+                        .tint(theme.accent)
                         // The pattern reading (patternReading.ts): why the
                         // stage's visualizer pattern is what it is.
                         ForEach(patternReadingLines(model.patternReading), id: \.self) { line in
