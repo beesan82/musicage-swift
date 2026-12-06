@@ -74,12 +74,25 @@ targets:
   # this target carries the same ShazamKit entitlement as the iPhone app
   # (the matching App Service must be enabled on the watch App ID too)
   # and links MusicageCore for the LRCLIB client and lyric math.
+  # App Group (2026-12-06): the watch app writes the complication's
+  # snapshot (title, timed lyric lines, one position/time pair) into the
+  # group's UserDefaults, so this target and the complication below both
+  # declare group.com.musicage.app.swift. The iPhone app does not: the
+  # watch app is the only writer. The group must be registered and enabled
+  # on both watch App IDs, and both profiles regenerated.
+  # `properties` repeats what the checked-in file holds, key for key
+  # (keep the two in step): the generated project is then the same
+  # whether XcodeGen rewrites the file from the properties or not.
   MusicageWatch:
     type: application
     platform: watchOS
     deploymentTarget: "10.0"
     entitlements:
       path: Watch/MusicageWatch.entitlements
+      properties:
+        com.apple.developer.shazamkit: true
+        com.apple.security.application-groups:
+          - group.com.musicage.app.swift
     sources:
       - Watch
       - Shared
@@ -101,9 +114,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "4"
 
   # Watch-face complication (WATCH.md): a WidgetKit extension inside the
-  # watch app. A launcher only — static text, a tap opens the watch app.
-  # It shares no data with the app (no App Group, no entitlements file)
-  # and compiles only its own folder, which is why that folder sits
+  # watch app. It shows the title and the current lyric line of the song
+  # the watch app follows, and the launcher mark otherwise; a tap opens
+  # the watch app. It reads the snapshot the watch app writes into the App
+  # Group (see MusicageWatch above; same `properties` note), and links
+  # MusicageCore for the snapshot type and the timeline rules.
+  # It compiles only its own folder, which is why that folder sits
   # beside Watch/ and not inside it (the watch target compiles all of
   # Watch/, and each target has its own @main).
   # Bundle ID must be the watch bundle ID + a suffix.
@@ -111,11 +127,18 @@ targets:
     type: app-extension
     platform: watchOS
     deploymentTarget: "10.0"
+    entitlements:
+      path: WatchComplication/MusicageComplication.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.musicage.app.swift
     sources:
       # Info.plist is named by INFOPLIST_FILE below, not copied as a file.
       - path: WatchComplication
         excludes:
           - Info.plist
+    dependencies:
+      - package: MusicageCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.musicage.app.swift.watchkitapp.widgets

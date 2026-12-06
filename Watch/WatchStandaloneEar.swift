@@ -2,6 +2,7 @@ import Foundation
 import MusicageCore
 import Observation
 import ShazamKit
+import WidgetKit
 
 /// The watch's own ear (standalone spike, SPIKE.md §8.9): the wrist is no
 /// longer only a display for the phone. SHManagedSession records and
@@ -57,6 +58,15 @@ import ShazamKit
 /// background closes the session at once, and a scene that is merely
 /// inactive (wrist down, something over the app, on its way out) closes
 /// it `inactiveListenGraceMs` after it stopped being active.
+///
+/// The watch-face complication (2026-12-06): the face shows the title
+/// and the current line of the song held here. It is another process, so
+/// this object writes a snapshot of the followed song into the App
+/// Group's UserDefaults and tells WidgetKit to reload (`publishFace`).
+/// That happens when the song changes, when its lyrics land, on a
+/// re-anchor and when the song is over — never for a line going by: the
+/// complication's timeline carries the lines (ComplicationSnapshot.swift
+/// in MusicageCore has the rules). Only strings and times are shared.
 @MainActor
 @Observable
 final class WatchStandaloneEar {
@@ -100,6 +110,15 @@ final class WatchStandaloneEar {
     @ObservationIgnored private var gate = ListenPresenceGate()
     /// Asks the gate again when the grace of an inactive scene runs out.
     @ObservationIgnored private var graceTask: Task<Void, Never>?
+
+    /// The complication's snapshot, in the App Group both targets share.
+    private let faceStore = ComplicationSnapshotStore()
+    /// What the store holds, as far as this object knows: read once,
+    /// then kept in step with every write (this app is the only writer).
+    @ObservationIgnored private var storedFace: ComplicationSnapshot?
+    @ObservationIgnored private var storedFaceRead = false
+    /// Writes "nothing playing" when the followed song's outro runs out.
+    @ObservationIgnored private var songEndTask: Task<Void, Never>?
 
     private static let matchTimeout: Duration = .seconds(20)
 
@@ -145,6 +164,8 @@ final class WatchStandaloneEar {
             if phase == .resolving, lookupTask == nil, let held = track {
                 startLookup(for: held)
             }
+            // The song may have ended while the app was not running.
+            publishFace()
             scheduleListening()
         } else {
             retryTask?.cancel()
@@ -350,6 +371,50 @@ final class WatchStandaloneEar {
             // reads it.
             break
         }
+        // Every outcome is offered to the complication; the snapshot's
+        // own rule keeps a match that changed nothing from being written.
+        publishFace()
+    }
+
+    // MARK: - The complication
+
+    /// Brings the complication's snapshot in step with the song held
+    /// here. Called where the snapshot can stop being true (a match, the
+    /// lyrics landing, the song's end, the app coming back on screen);
+    /// whether anything is written is decided by
+    /// `ComplicationSnapshot.needsWrite`, and the timelines are reloaded
+    /// only after a write.
+    private func publishFace() {
+        if !storedFaceRead {
+            storedFace = faceStore.read()
+            storedFaceRead = true
+        }
+        // The two clocks are read together: the position is true at
+        // `savedAt`.
+        let snapshot = follow.complicationSnapshot(nowMs: MonotonicClock.nowMs(), savedAt: Date())
+        scheduleSongEnd(for: snapshot)
+        guard snapshot.needsWrite(over: storedFace) else { return }
+        // Without the App Group nothing can be stored; the complication
+        // then stays the launcher.
+        guard faceStore.write(snapshot) else { return }
+        storedFace = snapshot
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// While a song with timed lines is followed, comes back when its
+    /// outro has run out, so that "nothing playing" is written. The
+    /// complication does not depend on it — its timeline already ends
+    /// with the launcher — and a suspended app simply runs this late.
+    private func scheduleSongEnd(for snapshot: ComplicationSnapshot) {
+        songEndTask?.cancel()
+        songEndTask = nil
+        guard snapshot.state == .following, let endsAt = snapshot.endsAt else { return }
+        let waitMs = Int((endsAt.timeIntervalSince(snapshot.savedAt) * 1_000).rounded(.up)) + 50
+        songEndTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(waitMs))
+            guard !Task.isCancelled else { return }
+            self?.publishFace()
+        }
     }
 
     // MARK: - Lyrics
@@ -400,5 +465,7 @@ final class WatchStandaloneEar {
             break
         }
         phase = .matched
+        // The lines (or the lack of them) are known now.
+        publishFace()
     }
 }

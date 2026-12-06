@@ -85,6 +85,36 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 - 色は決めていません。文字盤の色（tint）に任せます。
 - ビルドと実機は未確認です。署名には、このバンドル ID の App ID とプロファイル（Codemagic の参照名 `musicage-swift-watch-complication-appstore`）が要ります。
 
+### 曲名と歌詞の現在行を出す（2026-12-06）
+
+上の「曲名や歌詞は出しません」「App Group も entitlements もありません」「エントリは1つで更新しない」は、この変更で次のとおり変わりました。
+
+| 側 | ファイル | 役割 |
+| --- | --- | --- |
+| Core | `Packages/MusicageCore/Sources/MusicageCore/Sync/ComplicationSnapshot.swift` | 文字盤に出す状態の型（`ComplicationSnapshot`）、App Group の UserDefaults への読み書き（`ComplicationSnapshotStore`）、書くかどうかの判定（`needsWrite`）、タイムラインの生成規則（`complicationPlan`）。単体テストつき |
+| Watch | `Watch/WatchStandaloneEar.swift` | 曲が変わった時、歌詞が引けた時、再アンカーした時、曲が終わった時にスナップショットを書き、書いた時だけ `WidgetCenter.shared.reloadAllTimelines()` を呼ぶ |
+| 拡張 | `WatchComplication/MusicageComplication.swift` | スナップショットからタイムラインを作って表示する |
+| 設定 | `Watch/MusicageWatch.entitlements` / `WatchComplication/MusicageComplication.entitlements` / `project.yml` | Watch アプリと拡張に App Group `group.com.musicage.app.swift` を付ける。iPhone アプリには付けない |
+
+表示：
+
+- 長方形：時刻つきの歌詞を追っている間は、小さい曲名の下に歌詞の現在行。最初の行が始まる前と、時刻つきの歌詞が無い曲は、曲名（下に小さくアーティスト名）。曲が無い時は従来のランチャー表示（縦バー＋MUSICAGE）。
+- 円形：縦バーのまま。
+- インライン：曲がある間は曲名、無い時は MUSICAGE。
+
+行の送り方：
+
+- スナップショットには、時刻つきの行の全部と、保存した瞬間の曲位置・保存時刻が入っています。拡張はそこから行ごとのエントリを作り、日付を「保存時刻＋（行の開始位置−保存時の位置）」にします。行が進むたびの書き込みや reload はありません。
+- 空の行（間奏）にはエントリを作らず、直前の行を出したままにします（Watch アプリの画面と同じ規則）。同じ文言が続く行もエントリを増やしません。
+- 最後の行の開始から 15 秒（`outroMs`）後に、ランチャー表示へ戻るエントリを置きます。
+- エントリは1回のタイムラインで最大 60 件、15 分先まで。途中で切った時だけ、切った時刻に次のタイムラインを求めます（`.after`）。曲の残りが全部入った時は `.never` です。
+- 時刻つきの歌詞が無い曲は、終わりが分からないので、曲名を最後の保存から 5 分（`complicationUnsyncedHoldMs`）で下げます。その後に同じ曲がまた聞こえれば、もう一度出ます。
+- スナップショットが無い、読めない、曲の終わりを過ぎている時は、ランチャー表示のエントリ1つです。
+
+共有するのは表示用の文字列と時刻だけで、音声は共有しません。文字盤に出るのは腕の耳（単体認識）が持っている曲で、iPhone から届いた曲名・歌詞行は出ません。
+
+ビルドと実機は未確認です。署名には、App Group の登録と、Watch アプリ・拡張の2つの App ID での有効化、プロファイルの再発行が要ります（`codemagic.yaml` の手順7）。
+
 ## 検証状況
 
 - **コンパイル確認済み（2026-12-01）。** Codemagic 初回ビルド（build 1、

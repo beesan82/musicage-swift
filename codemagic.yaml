@@ -19,6 +19,12 @@
 #      capabilities, same distribution certificate) and Fetch it under the
 #      reference name musicage-swift-watch-complication-appstore. Without it
 #      the archive fails at signing: every embedded target needs a profile.
+#   7. App Group (2026-12-06, complication shows title and lyric line):
+#      register group.com.musicage.app.swift, enable App Groups with it on
+#      the .watchkitapp and .watchkitapp.widgets App IDs (not on the iPhone
+#      one), regenerate those two profiles and Fetch them again under the
+#      same reference names. Both targets now declare the group in their
+#      entitlements; a profile without it fails the archive at signing.
 #   4. Codemagic: add this repository as an app. The App Store Connect API key
 #      integration already exists as "Pocket Agent ASC" and is reused here.
 workflows:

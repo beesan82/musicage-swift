@@ -4,5 +4,9 @@
 <dict>
 	<key>com.apple.developer.shazamkit</key>
 	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.musicage.app.swift</string>
+	</array>
 </dict>
 </plist>
