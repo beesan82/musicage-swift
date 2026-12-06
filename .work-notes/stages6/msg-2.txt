@@ -1,0 +1,16 @@
+project.yml: complication extension target, embedded in the watch app
+
+MusicageWatchComplication (app-extension, watchOS 10.0, bundle ID
+com.musicage.app.swift.watchkitapp.complication) compiles
+WatchComplication/ and is a dependency of MusicageWatch, so XcodeGen
+embeds it in the watch app. The scheme builds it by name like the
+other two targets.
+
+Info.plist: generated keys merged with WatchComplication/Info.plist
+(NSExtension only). SKIP_INSTALL is set so the archive stays a
+single-app archive. No entitlements. Signing is left to
+`xcode-project use-profiles`, as for the existing targets.
+
+Not generated or built here (no XcodeGen/Xcode on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

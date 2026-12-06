@@ -1,0 +1,20 @@
+Drop the shazamkit entitlement key (build 11 archive failure)
+
+Build 11 failed at archive with one error:
+"Entitlement com.apple.developer.shazamkit not found and could not be
+included in profile" (target MusicageWatch). The regenerated profiles
+carry the App Group but never this key: ShazamKit is an App Service,
+allowed by enabling it on the App ID and proved by the embedded profile.
+The Expo app matches on device without the key.
+
+- MusicageSpike.entitlements: the key removed; now an empty dict.
+- MusicageWatch.entitlements and its project.yml properties: the key
+  removed from both, the App Group kept (file and properties still
+  match key for key).
+- project.yml / codemagic.yaml comments: the App Service is the whole
+  permission; no entitlement key.
+- WATCH.md / SPIKE.md: a dated note that the key was removed.
+
+No code or test changes. Not built here (no Xcode on this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

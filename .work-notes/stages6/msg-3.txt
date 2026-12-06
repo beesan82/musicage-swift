@@ -1,0 +1,11 @@
+codemagic.yaml: name the complication's signing profile
+
+ios_signing keeps its form (distribution type + bundle ID): profiles
+were never listed by name in this file, Codemagic picks the fetched
+ones whose bundle ID is the app's or starts with it. The comments now
+name the three expected profiles, including the new
+musicage-swift-watch-complication-appstore for
+com.musicage.app.swift.watchkitapp.complication, and the setup notes
+gain the step to register it. Certificate handling is unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

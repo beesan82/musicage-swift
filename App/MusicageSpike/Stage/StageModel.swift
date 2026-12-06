@@ -40,6 +40,11 @@ final class StageModel {
     private(set) var beat: BeatState = .quiet
     private(set) var direction: SongDirection?
     private(set) var schedule: ScheduledLine?
+    /// The synced song goes on (useStageSource.ts `goesOn`, decision 5):
+    /// neither a room quiet for silenceRearmMs nor past the outro. With an
+    /// empty scheduled line (an interlude, a blank line, the intro before
+    /// the first line) the stage is the song's interlude, not the clock.
+    private(set) var scheduleGoesOn = false
     private(set) var pastOutro = false
     private(set) var roomQuiet = false
     /// When the recognition drop fired (monotonic ms) and the beat as it
@@ -526,6 +531,8 @@ final class StageModel {
             outroNow = outro
             afterLyrics = isPastLastLine(lines: lines, positionMs: positionMs)
             let quiet = silentSinceMs.map { now - $0 >= silenceRearmMs } ?? false
+            let goesOn = !(outro || quiet)
+            if goesOn != scheduleGoesOn { scheduleGoesOn = goesOn }
             let next: ScheduledLine
             if outro || quiet {
                 if let previous = previousSchedule, previous.index == -1, previous.isEmpty {
@@ -552,6 +559,7 @@ final class StageModel {
                 previousSchedule = nil
                 scheduleLinesToken = nil
             }
+            if scheduleGoesOn { scheduleGoesOn = false }
             if pastOutro { pastOutro = false }
         }
 

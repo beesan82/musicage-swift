@@ -1,0 +1,16 @@
+Core: ListenPresenceGate, the watch's rule for when the mic may be open
+
+The watch closed its microphone session on the scene's .background
+alone and kept it through .inactive with no limit. The rule now lives
+in MusicageCore where it can be tested: active listens, the background
+stops at once, and an inactive scene that follows an active one may
+listen for inactiveListenGraceMs (5 s) and no longer. Inactive from
+launch or on the way back from the background does not listen.
+
+The gate only decides; the answer always comes from the caller's clock,
+so a timer that fires late still reads "no".
+
+Tests: ListenPresenceTests (14 cases). Not run here (no Swift on this
+machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

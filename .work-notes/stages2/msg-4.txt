@@ -1,0 +1,8 @@
+SPIKE.md 8.10: redo the inventory against the Expo sources
+
+The previous table was made from port-study notes. This one compares
+the Expo sources with the Swift code, records the state of
+feat/auto-follow-sync, and lists what was imported and what was left
+with the reason.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

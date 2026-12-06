@@ -1,0 +1,14 @@
+Watch: App Group entitlements for the app and the complication
+
+Both watch targets declare group.com.musicage.app.swift; the iPhone app
+does not (the watch app is the only writer). The complication gets its
+own entitlements file and links MusicageCore.
+
+project.yml repeats each file's keys under `properties`, so the result
+is the same whether or not XcodeGen rewrites the file from them.
+
+The group has to be registered and enabled on both watch App IDs and
+the two profiles regenerated (codemagic.yaml, setup step 7); without
+that the archive fails at signing.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

@@ -1,0 +1,16 @@
+Stage: turn and scale each glyph about its baseline origin
+
+GlyphLayer.tsx puts every glyph in a Group whose origin is the glyph's
+(x, y), its baseline origin, and applies translate, rotate (the glyph's
+own turn plus the motion's) and scale about it. The port turned and
+scaled about the centre of the glyph's box. So the whole motion moves,
+not only the beat's swell: pulse and breathe, the landing crouch,
+print's press, scatter's turn, and the exits built from them, on every
+layer that goes through drawOne. A glyph now swells up and to the right
+from its foot-left corner, as in Expo.
+
+DrawGlyph.pivot stays for the glyph spike, which still reads it.
+
+No Core change, no new tests. Not built here (no Swift on this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

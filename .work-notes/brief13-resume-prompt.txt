@@ -1,0 +1,15 @@
+MUSICAGE Swift版のBRIEF13（Expo版15b層＝パターン＋名板強化の輸入）の続きを再開する。
+
+前提：
+- 作業場所は ~/workspace/projects/musicage-swift。Expo側の正本は ~/workspace/projects/musicage。
+- 前セッション（Opus）が2026-12-06 12:30ごろに5時間枠上限で止まった。作業ツリーには未コミットの変更が残っている（StageModel.swift、StageRenderer.swift、Nameplate.swift、BandMeter.swift、Discipline.swift、Patterns.swift、SelectPattern.swift、NameplateTests.swift、VisualizerTests.swift、SPIKE.md の10ファイル＋新規ファイル Cutout.swift、Follow.swift、PatternRegistry.swift、PatternScene.swift、Patterns/）。
+- 指示書は musicage-swift/.work-notes/BRIEF13.md を全文読むこと。
+
+やること：
+1. まず作業ツリーの変更分を先に棚卸ししてから残りを仕上げること。git status / git diff で前セッションが何をどこまでやったか確認し、BRIEF13の棚卸し表（項目／Expoの内容／Swiftの現状／今回の扱い）に反映すること。中途半端な移植を混ぜないこと。作業量が1回に収まらない場合は、収まる所までを完成させて残りを明記すること。
+2. BRIEF13の「やること」「やらないこと」に従う。15cのJIZURA部品と15dディレクター規則には手を付けない。数値・規則はExpoに一致させる。
+3. テストを追加し、既存テストと合わせて全件通る状態にすること（前回553件＋追加分）。この環境でSwiftのビルド・テスト実行ができない場合は、その旨を正直に書き、実行はCodemagic側になる旨を明記すること。
+4. コミット用スクリプトを .work-notes/stages13/commit-stages13.sh として残すこと（git実行・pushは相棒側で行うので、スクリプト作成まででよい。スクリプトは項目別の複数コミットに分けること）。
+5. 報告は musicage-swift/.work-notes/REPORT13.md に日本語で書くこと。棚卸し表、輸入したものの要点、Expoと意図的に変えた点と理由、テストの追加分と実行見込み件数、残っていることがあれば明記すること。
+
+注意：このセッションが再び上限に当たったら、そこで止めてよい。REPORT13.md に「どこまで進んで何が残っているか」を正直に書くこと。

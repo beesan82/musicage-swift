@@ -1,0 +1,7 @@
+WATCH.md: the mic's on-screen rule, and why the display is left alone
+
+Notes the 5 s inactive grace, the prepare() race, and the decision not
+to use an Extended Runtime Session for the dimming display (its session
+types do not fit a lyrics display and it does not keep the screen lit).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

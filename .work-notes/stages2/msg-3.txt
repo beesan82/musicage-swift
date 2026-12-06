@@ -1,0 +1,29 @@
+Draw the stage from the ported typesetting; ear requesting state and background stop
+
+- StageRenderer: the idle clock is composeClock's (rise on entry, one
+  grounding shadow, the caption at 0.6 with its accent rule); the
+  nameplate and the plain lyric sheet are drawn in the Canvas from
+  composeNameplate / composePlainSheet (title as the line on stage,
+  artist row, rule, note, the sheet's body fading in after 1.5 s) and
+  replace the SwiftUI Text overlays; the lamp lies on the sheet's body.
+- The line's ornament is the Expo one (all five kinds) and the line and
+  its context lines keep clear of its room; context lines are the Expo
+  contextLine (beside a vertical line, accent rule, fade).
+- Reduced motion stops the meter (followers at 0, no peaks, no flash)
+  and swaps a pattern change at once.
+- StageModel: Expo's `requesting` (IDLE until the ear delivers; the
+  screen is held awake and ShazamKit is asked only from then on); the
+  ear stops in the background and starts again in front.
+- contextLineShift (a Swift stand-in) is gone with its tests.
+- Found by the inventory and aligned with Expo: a glyph's motion index
+  is its order among the placed glyphs (spaces are not counted), the
+  anticipation time is clamped at 0, the meter is printed in the surge
+  ink, a failed ear is stopped before the retry, the envelopes are
+  cleared on stop, and the pattern observer survives a stop.
+
+Not ported, on purpose: the idle caption's trace-in after a drop, the
+sheet body's fade-out on a song change, the plates' glow.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

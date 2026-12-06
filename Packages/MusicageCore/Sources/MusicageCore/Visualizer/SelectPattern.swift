@@ -22,7 +22,9 @@ public enum PatternRules {
     /// forgotten and the song observed again. Raise it whenever a change
     /// here could give a song another pattern.
     /// 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
-    public static let version = 2
+    /// 3: `tatewaku` in place of `curtain` in the table (build 15b step 2,
+    /// Expo 35e31dd), 2026-12-05.
+    public static let version = 3
 
     /// OBSERVE_AUDIBLE_MS: sound the stage hears before it chooses, ms.
     public static let observeAudibleMs: Double = 8000
@@ -233,10 +235,10 @@ public enum PatternTable {
             candidates: [.ripple, .barsBold]
         ),
         PatternRule(matches: { c in c.balance == .high }, candidates: [.stipple, .ring]),
-        PatternRule(matches: { c in c.stability == .loose }, candidates: [.wave, .curtain]),
+        PatternRule(matches: { c in c.stability == .loose }, candidates: [.wave, .tatewaku]),
         PatternRule(
             matches: { c in c.tempo == .slow && c.energy == .low },
-            candidates: [.curtain, .wave]
+            candidates: [.tatewaku, .wave]
         ),
         PatternRule(matches: { _ in true }, candidates: [.ring, .barsBold, .bars]),
     ]

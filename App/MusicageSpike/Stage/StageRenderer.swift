@@ -3,11 +3,17 @@ import MusicageCore
 import SwiftUI
 
 /// What the stage shows, decided from the model's state (useStageSource's
-/// source selection): a synced line, the plain lyric sheet, the unsynced
-/// nameplate, or the idle clock.
+/// source selection): a synced line, the synced song between its lines
+/// (decision 5), the plain lyric sheet, the unsynced nameplate, or the idle
+/// clock.
 enum StageSourceKind: Equatable {
     case idle
     case synced
+    /// The scheduled line is empty but the song goes on: an interlude, a
+    /// blank line, the intro before the first line (Expo da8a87c,
+    /// design spec §9.4 decision 5). The song's pattern stays; the clock
+    /// fills the print area only under a foot pattern.
+    case interlude
     case plain
     case unsynced(UnsyncedKind)
 }
@@ -15,9 +21,13 @@ enum StageSourceKind: Equatable {
 @MainActor
 func stageSourceKind(model: StageModel) -> StageSourceKind {
     let result = model.recognition.result
-    if let schedule = model.schedule, schedule.index >= 0,
-       case .timestamped = result {
-        return .synced
+    if let schedule = model.schedule, case .timestamped = result {
+        if schedule.index >= 0 && !schedule.isEmpty { return .synced }
+        // Quiet for 4 s or past the outro, the scheduler puts index -1 and
+        // the stage gives way to the clock; otherwise an empty line is the
+        // song's interlude.
+        if model.scheduleGoesOn { return .interlude }
+        if schedule.index >= 0 { return .synced }
     }
     if let result, let kind = result.unsyncedKind, let track = result.track,
        model.confirmedTrackId == track.trackId, !model.roomQuiet {
@@ -50,6 +60,10 @@ final class StageRenderer {
         var glyphs: [DrawGlyph]
         var direction: LineDirection
         var bounds: SpikeRect
+        /// The line's hole in a back pattern (Cutout.swift), opening with
+        /// its entrance; made once per line (the beat period read then).
+        /// Nil for an empty line.
+        var hole: CutoutHole?
         var sizePx: Double
         var startedAtMs: Double
         var anchorMs: Double?
@@ -92,6 +106,9 @@ final class StageRenderer {
         /// the date). Empty for a lyric line.
         var glyphAccents: [Bool] = []
         var alphas: [Double] = []
+        /// A leaving lyric line's hole in a back pattern, closing with its
+        /// exit (Cutout.swift); nil for the clock and for an empty line.
+        var hole: CutoutHole?
     }
 
     private var current: LineScene?
@@ -117,13 +134,14 @@ final class StageRenderer {
     /// this (no glyphs built / fallback font / glyphs built but unseen).
     private(set) var clockDiagnostic = "時計はまだ描かれていません"
 
-    // The visualizer's meter state (bandMeter.ts): the three band
-    // followers, the bars-bold peaks, and the pattern crossfade.
-    private var meterLow: Double = 0
-    private var meterMid: Double = 0
-    private var meterHigh: Double = 0
-    private var meterLastTs: Double?
-    private var meterPeaks: [Double] = []
+    // The song's visualizer (StageVisualizer.tsx): the patterns' running
+    // state, kept for the song across the stage kinds (PatternRunner,
+    // patternState.ts), the pattern on show and the one leaving in a
+    // crossfade, and the stage it was on.
+    private var vizRunner = PatternRunner()
+    private var vizSongKey: String?
+    private var vizStage: VisualizerStage?
+    private var vizLastTs: Double?
     private var vizKey: VisualizerKey = .bars
     private var vizLeaving: (key: VisualizerKey, atMs: Double)?
 
@@ -231,15 +249,25 @@ final class StageRenderer {
         case .synced:
             // The visualizer sits behind the line (StageVisualizer).
             plate = nil
-            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
             drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
+        case .interlude:
+            // Between the synced song's lines (decision 5): the song's
+            // pattern stays; the leaving line finishes its exit; the clock
+            // fills the print area only under a foot pattern.
+            plate = nil
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
+            if interludeShowsClock(songPattern: model.songPattern, drawable: PatternRegistry.isDrawable) {
+                drawIdle(model: model, in: &context, viewport: viewport, palette: palette, now: now, date: date, reduceMotion: reduceMotion)
+            }
         case .idle:
             plate = nil
-            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
             drawIdle(model: model, in: &context, viewport: viewport, palette: palette, now: now, date: date, reduceMotion: reduceMotion)
         case .plain, .unsynced:
             // The meter is drawn first, under every glyph (LyricStage.tsx).
-            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
             if idleExiting != nil {
                 drawIdleExit(model: model, in: &context, palette: palette, now: now)
             }
@@ -293,6 +321,13 @@ final class StageRenderer {
             )
         }
         if kind == .idle { return clockFocus }
+        // Between the lines the lamp rests: on the clock when it is shown
+        // (under a foot pattern), else at its idle place (LyricStage.tsx
+        // focusTarget with no scene).
+        if kind == .interlude {
+            return interludeShowsClock(songPattern: model.songPattern, drawable: PatternRegistry.isDrawable)
+                ? clockFocus : SurfaceModel.idleFocus
+        }
         // The nameplate's title is the line on stage; on the lyric sheet
         // the lamp lies on the body (the whole text), not on the heading.
         if let plate, plate.focusBounds.width > 0 {
@@ -326,13 +361,22 @@ final class StageRenderer {
         let identity = "\(lines[schedule.index].text)|\(schedule.index)|\(schedule.startedAtMs)|\(settings.sizeScale)"
 
         if current?.identity != identity {
+            let periodMs = model.latestBeat.periodMs ?? 0
             if let old = current {
+                // The leaving line's hole closes with its exit (decision 6,
+                // M3); made once, as LyricStage.tsx's leavingHole.
+                let leavingHole: CutoutHole? = old.glyphs.isEmpty ? nil : CutoutHole(
+                    key: old.identity, bounds: vizBox(old.bounds), motion: .close,
+                    startMs: schedule.startedAtMs,
+                    durationMs: Motion.exitDurationMs(old.direction.entrance, glyphCount: old.glyphs.count, periodMs: periodMs)
+                )
                 exiting = ExitingScene(
                     glyphs: old.glyphs, entrance: old.direction.entrance,
                     exitStartMs: schedule.startedAtMs, seed: old.seed,
                     lineAccent: old.direction.accent,
                     emphasisOrders: old.emphasisOrders, emphasisCount: old.emphasisCount,
-                    heavy: isHeavyFace(font: old.direction.font, weight: old.direction.weight)
+                    heavy: isHeavyFace(font: old.direction.font, weight: old.direction.weight),
+                    hole: leavingHole
                 )
             }
             // The settings' size scale enters as a wider layout viewport:
@@ -393,9 +437,18 @@ final class StageRenderer {
                 ? schedule.startedAtMs + (lines[schedule.index + 1].startMs - lines[schedule.index].startMs)
                 : nil
             let ranks = emphasisOrders(scene.glyphs.map(\.emphasized))
+            // The arriving line's hole opens with its entrance (decision 6,
+            // M3; LyricStage.tsx arrivingHole); at once under reduced motion.
+            let arrivingHole: CutoutHole? = scene.glyphs.isEmpty ? nil : CutoutHole(
+                key: identity, bounds: vizBox(scene.bounds), motion: .open,
+                startMs: reduceMotion ? -.infinity : schedule.startedAtMs,
+                durationMs: reduceMotion
+                    ? 0
+                    : Motion.entranceDurationMs(lineDirection.entrance, glyphCount: scene.glyphs.count, periodMs: periodMs)
+            )
             current = LineScene(
                 identity: identity, glyphs: scene.glyphs, direction: lineDirection,
-                bounds: scene.bounds, sizePx: scene.sizePx,
+                bounds: scene.bounds, hole: arrivingHole, sizePx: scene.sizePx,
                 startedAtMs: schedule.startedAtMs, anchorMs: anchor,
                 isDropLine: isDropLine, seed: Double(schedule.index + 1),
                 endsAtMs: endsAt, emphasisOrders: ranks.orders, emphasisCount: ranks.count,
@@ -447,6 +500,10 @@ final class StageRenderer {
                 self.exiting = nil
             }
         }
+
+        // An empty line (the song's interlude): nothing of its own to draw,
+        // no context lines, no ornament (LyricStage.tsx: no scene).
+        if schedule.isEmpty { return }
 
         // Context lines (LyricStage.tsx contextLine): the neighbours in
         // gothic xs at half strength, each with its 10x2 accent rule,
@@ -863,19 +920,26 @@ final class StageRenderer {
 
     // MARK: - Meter and caption
 
-    /// The stage's visualizer (src/visualizer + bandMeter.ts): the plan
-    /// for this stage (patterns.ts) — the clock and, until a song's
-    /// pattern is chosen, every stage draws `bars`; the plain sheet draws
-    /// `bars-bold`; a song's chosen pattern is drawn where it has a
-    /// renderer and falls back to `bars` where it does not (the Expo
-    /// registry likewise only draws the two foot patterns today). A
-    /// pattern change crossfades over 1200 ms. The three band followers
-    /// (meterFollow over meterTarget at the visualizer gain) are shared
-    /// by both variants; Expo runs one BandMeter per stage mount.
+    /// The song's visualizer (StageVisualizer.tsx, build 15b): the plan for
+    /// this stage (Patterns.swift) — the clock draws `bars`; the plain
+    /// sheet `bars-bold`; the nameplate, the synced stage and its
+    /// interludes the song's pattern (`bars` until it is chosen), the
+    /// nameplate at the `plate` presence. Every pattern but `stipple` has a
+    /// renderer (PatternRegistry.swift).
+    ///
+    /// The patterns' state belongs to the song, not to the stage kind: one
+    /// PatternRunner per song (keyed by the track), so the clock of a quiet
+    /// spell swaps the pattern at most and its rings and land go on. When
+    /// the song's pattern arrives while a stage is up, the pattern on show
+    /// hands over to it once by a 1200 ms crossfade (at once under reduced
+    /// motion); a change of the stage kind swaps at once. The leaving
+    /// pattern is drawn at its own opacity times the fade, without the
+    /// cut-out; the arriving one at the fade times the stage's scale, inside
+    /// the line's cut-out when it is a back pattern behind the synced line.
     private func drawVisualizer(
         model: StageModel, kind: StageSourceKind,
-        in context: inout GraphicsContext, area: PrintArea, palette: Palette, now: Double,
-        reduceMotion: Bool
+        in context: inout GraphicsContext, area: PrintArea, size: CGSize, focus: UvPoint,
+        palette: Palette, now: Double, reduceMotion: Bool
     ) {
         let stage: VisualizerStage
         switch kind {
@@ -883,110 +947,165 @@ final class StageRenderer {
         case .plain: stage = .sheet
         case .unsynced: stage = .nameplate
         case .synced: stage = .synced
+        case .interlude: stage = .interlude
         }
-        let plan = planStageVisualizer(stage: stage, songPattern: model.songPattern) {
-            $0 == .bars || $0 == .barsBold
-        }
+        let plan = planStageVisualizer(stage: stage, songPattern: model.songPattern, drawable: PatternRegistry.isDrawable)
 
-        // The followers run once per draw, whichever variant is shown.
-        let dt = meterLastTs.map { now - $0 } ?? 16
-        meterLastTs = now
-        let silence = model.latestBeat.silence ? 1.0 : 0.0
-        meterLow = meterFollow(current: meterLow, target: meterTarget(band: model.envelopeLow, silence: silence), dtMs: dt)
-        meterMid = meterFollow(current: meterMid, target: meterTarget(band: model.envelopeMid, silence: silence), dtMs: dt)
-        meterHigh = meterFollow(current: meterHigh, target: meterTarget(band: model.envelopeHigh, silence: silence), dtMs: dt)
-
-        // Under reduced motion the followers stand still at 0 and the row
-        // is the printed base scale: no peaks, no flash (BandMeter.tsx),
-        // and a pattern change is swapped at once (StageVisualizer.tsx).
-        if reduceMotion {
-            meterLow = 0
-            meterMid = 0
-            meterHigh = 0
-        }
-
-        if plan.key != vizKey {
-            vizLeaving = reduceMotion ? nil : (key: vizKey, atMs: now)
+        // One visualizer per song: a new track starts from nothing.
+        let songKey = model.recognition.result?.track.map { "viz-song:\($0.artist)/\($0.title)" } ?? "viz-none"
+        if songKey != vizSongKey {
+            vizSongKey = songKey
+            vizRunner = PatternRunner()
+            vizKey = plan.key
+            vizLeaving = nil
+        } else if plan.key != vizKey {
+            // Only the song's pattern arriving on the same stage is a
+            // crossfade.
+            let fade = !reduceMotion && vizStage == stage
+            vizLeaving = fade ? (key: vizKey, atMs: now) : nil
             vizKey = plan.key
         }
-        var rows: [(key: VisualizerKey, fade: Double)] = []
-        if let leaving = vizLeaving {
-            let f = crossfadeIn(now - leaving.atMs)
-            if f >= 1 {
-                vizLeaving = nil
-                rows.append((vizKey, 1))
-            } else {
-                rows.append((leaving.key, 1 - f))
-                rows.append((vizKey, f))
-            }
-        } else {
-            rows.append((vizKey, 1))
+        vizStage = stage
+        if let leaving = vizLeaving, now - leaving.atMs >= VisualizerPatterns.crossfadeMs {
+            vizLeaving = nil
         }
-        for row in rows where row.fade > 0 {
-            drawMeterRow(
-                key: row.key, opacityScale: plan.opacityScale * row.fade,
-                model: model, in: &context, area: area, palette: palette,
-                dtMs: dt, silence: silence, now: now, reduceMotion: reduceMotion
+        let share = vizLeaving.map { crossfadeIn(now - $0.atMs) } ?? 1
+
+        let dt = vizLastTs.map { now - $0 } ?? 16
+        vizLastTs = now
+        let beat = model.latestBeat
+        let geometry = VizGeometry(
+            row: VizRow(x: area.left, width: area.right - area.left, baseline: area.bottom),
+            area: VizArea(area), focus: focus,
+            viewportWidth: Double(size.width), viewportHeight: Double(size.height)
+        )
+        let input = VizFrameInput(
+            low: model.envelopeLow, mid: model.envelopeMid, high: model.envelopeHigh,
+            energy: beat.energy, onsetAtMs: model.lastOnsetAtMs, confidence: beat.confidence,
+            silence: beat.silence ? 1 : 0,
+            pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
+        )
+        var keys = [vizKey]
+        if let leaving = vizLeaving { keys.append(leaving.key) }
+        vizRunner.step(keys, input: input, geometry: geometry, dtMs: dt, reducedMotion: reduceMotion)
+
+        // The patterns are printed in the stage's ink as it is now (the
+        // surge tint included); a beat's local flash in its accent.
+        let ink = color(surgeInk(palette, surge: model.surgeValue))
+        let accent = color(surgeAccent(palette, surge: model.surgeValue))
+        if let leaving = vizLeaving {
+            drawPattern(
+                vizRunner.drawing(leaving.key, geometry: geometry, presence: plan.presence, reducedMotion: reduceMotion),
+                in: &context, opacity: 1 - share, ink: ink, accent: accent, holes: nil, edge: CutoutConstants.edge, now: now
             )
         }
+        // The line's holes (decision 6): the leaving line's closing with its
+        // exit, the line on stage's opening with its entrance; between the
+        // lines only the leaving one's.
+        var holes: [CutoutHole]?
+        if plan.clearsLine {
+            var list: [CutoutHole] = []
+            if let hole = exiting?.hole { list.append(hole) }
+            if kind == .synced, let hole = current?.hole { list.append(hole) }
+            holes = list
+        }
+        drawPattern(
+            vizRunner.drawing(vizKey, geometry: geometry, presence: plan.presence, reducedMotion: reduceMotion),
+            in: &context, opacity: share * plan.opacityScale, ink: ink, accent: accent,
+            holes: holes, edge: CutoutConstants.edge, now: now
+        )
     }
 
-    /// One meter row at the foot of the print area: the rules, and for
-    /// `bars-bold` the peak ticks and the kick's accent on the low side
-    /// (bandMeter.ts / BandMeter.tsx).
-    private func drawMeterRow(
-        key: VisualizerKey, opacityScale: Double,
-        model: StageModel, in context: inout GraphicsContext,
-        area: PrintArea, palette: Palette,
-        dtMs: Double, silence: Double, now: Double, reduceMotion: Bool
+    /// One pattern's marks (PatternScene.swift) as Canvas strokes and
+    /// fills, into one layer drawn at `opacity` (the Group's opacity in
+    /// StageVisualizer.tsx: the crossfade's share times the stage's 0.6
+    /// behind the synced line). Each mark keeps its own opacity inside the
+    /// layer. With `holes` the layer is the line's cut-out (decision 6):
+    /// soft, each hole a blurred rounded rect erasing the pattern
+    /// (`destinationOut`); hard, an inverted rounded clip around the line on
+    /// stage (LineCutout.tsx).
+    private func drawPattern(
+        _ drawing: VizDrawing, in context: inout GraphicsContext, opacity: Double,
+        ink: Color, accent: Color, holes: [CutoutHole]?, edge: CutoutEdge, now: Double
     ) {
-        let variant: MeterVariant = key == .barsBold ? .barsBold : .bars
-        let count = meterRuleCount(variant)
-        let baseline = area.bottom
-        // The rules are printed in the stage's ink as it is now (the
-        // surge tint included), the kick's ticks in its accent.
-        let ink = color(surgeInk(palette, surge: model.surgeValue))
-        let bold = variant == .barsBold
-        var flash: Double = 0
-        if bold {
-            if meterPeaks.count != count {
-                meterPeaks = [Double](repeating: 0, count: count)
-            }
-            flash = reduceMotion ? 0 : meterKickFlash(
-                pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
-                low: meterLow, silence: silence
-            )
-        }
-        for i in 0..<count {
-            let p = count <= 1 ? 0 : Double(i) / Double(count - 1)
-            let shape = meterShape(index: i, count: count)
-            let value = meterBandAt(p, low: meterLow, mid: meterMid, high: meterHigh)
-            let height = meterRuleHeight(value: value, shape: shape)
-            let x = meterRuleX(index: i, count: count, x: area.left, width: area.width)
-            var c = context
-            c.opacity = MeterConstants.opacity * opacityScale
-            c.fill(
-                Path(CGRect(x: x, y: baseline - height, width: MeterConstants.ruleWidth, height: height)),
-                with: .color(ink)
-            )
-            if bold {
-                let peak = reduceMotion ? 0 : meterPeakFollow(peak: meterPeaks[i], value: value * shape, dtMs: dtMs)
-                meterPeaks[i] = peak
-                let top = meterPeakTop(peak: peak, baseline: baseline)
-                c.fill(
-                    Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
-                    with: .color(ink)
+        if opacity <= 0 || drawing.marks.isEmpty { return }
+        var outer = context
+        outer.opacity = opacity
+        outer.drawLayer { layer in
+            layer.opacity = 1
+            layer.blendMode = .normal
+            if let holes, edge == .hard, let open = holesFor(.hard, holes).first {
+                let clip = hardClip(open.bounds)
+                layer.clip(
+                    to: Path(roundedRect: CGRect(x: clip.rect.x, y: clip.rect.y, width: clip.rect.width, height: clip.rect.height),
+                             cornerRadius: clip.r),
+                    options: .inverse
                 )
-                if flash > 0, meterKickSide(index: i, count: count) {
-                    var lit = context
-                    lit.opacity = MeterConstants.opacity * flash * opacityScale
-                    lit.fill(
-                        Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
-                        with: .color(color(surgeAccent(palette, surge: model.surgeValue)))
+            }
+            var marks = layer
+            if let box = drawing.clip {
+                marks.clip(to: Path(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)))
+            }
+            for mark in drawing.marks where mark.opacity > 0 {
+                var c = marks
+                c.opacity = mark.opacity
+                let shading = GraphicsContext.Shading.color(mark.color == .accent ? accent : ink)
+                let style = StrokeStyle(
+                    lineWidth: mark.strokeWidth,
+                    lineCap: mark.round ? .round : .butt,
+                    lineJoin: mark.round ? .round : .miter
+                )
+                switch mark.shape {
+                case .polyline(let points):
+                    guard points.count >= 2 else { continue }
+                    var path = Path()
+                    path.addLines(points.map { CGPoint(x: $0.x, y: $0.y) })
+                    c.stroke(path, with: shading, style: style)
+                case .segments(let points):
+                    guard points.count >= 2 else { continue }
+                    var path = Path()
+                    var i = 0
+                    while i + 1 < points.count {
+                        path.move(to: CGPoint(x: points[i].x, y: points[i].y))
+                        path.addLine(to: CGPoint(x: points[i + 1].x, y: points[i + 1].y))
+                        i += 2
+                    }
+                    c.stroke(path, with: shading, style: style)
+                case .circle(let cx, let cy, let r):
+                    guard r > 0 else { continue }
+                    c.stroke(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: shading, style: style)
+                case .rect(let box):
+                    guard box.width > 0, box.height > 0 else { continue }
+                    c.fill(Path(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)), with: shading)
+                }
+            }
+            // E3 + M3: each hole opens or closes about its own centre with
+            // its line's entrance or exit, erased with a soft edge.
+            guard let holes, edge == .soft else { return }
+            for hole in holesFor(.soft, holes) {
+                let openness = holeOpenness(hole.motion, startMs: hole.startMs, durationMs: hole.durationMs, nowMs: now)
+                let shape = holeShape(hole.bounds, openness: openness, edge: .soft)
+                if shape.width <= 0 || shape.height <= 0 { continue }
+                var erase = layer
+                erase.blendMode = .destinationOut
+                erase.drawLayer { h in
+                    h.opacity = 1
+                    h.blendMode = .normal
+                    // Skia's BlurMask takes the Gaussian's sigma; SwiftUI's
+                    // blur radius is read as the same sigma here.
+                    h.addFilter(.blur(radius: cutoutBlurSigma()))
+                    h.fill(
+                        Path(roundedRect: CGRect(x: shape.x, y: shape.y, width: shape.width, height: shape.height),
+                             cornerRadius: shape.r),
+                        with: .color(.black)
                     )
                 }
             }
         }
+    }
+
+    private func vizBox(_ r: SpikeRect) -> VizBox {
+        VizBox(x: r.x, y: r.y, width: r.width, height: r.height)
     }
 
     // MARK: - Nameplate and plain lyric sheet

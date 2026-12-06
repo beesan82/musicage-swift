@@ -1,0 +1,15 @@
+Rename the complication's bundle ID to ...watchkitapp.widgets
+
+The Apple Developer portal refuses to register
+com.musicage.app.swift.watchkitapp.complication ("not available",
+with no reason given), so the extension's bundle ID becomes
+com.musicage.app.swift.watchkitapp.widgets.
+
+project.yml's PRODUCT_BUNDLE_IDENTIFIER is the only place that affects
+the build. The two comments in codemagic.yaml and the complication
+section of WATCH.md follow it. The target name
+MusicageWatchComplication, the profile reference name
+musicage-swift-watch-complication-appstore and the display name stay
+as they were.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

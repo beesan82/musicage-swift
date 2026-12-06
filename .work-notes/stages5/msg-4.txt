@@ -1,0 +1,16 @@
+Stage: a heavy face swells on beat heads with a stroke twin
+
+Port of GlyphLayer.tsx's `heavy`: a line set in bold or gothic-heavy
+draws each glyph's stroke, in the same colour or gradient, under its
+fill. The stroke is sizePx * 0.02 * beat pulse * low band wide,
+quartered while the beat is doubtful. It is on the line on stage, the
+leaving line and the title. A width of 0 (before the first beat) is
+drawn as a one-device-pixel hairline, which is how Skia draws a 0-width
+stroke.
+
+Core: HeavyStroke.swift (isHeavyFace, heavyStrokeWidth).
+
+Tests: HeavyStrokeTests (4 cases). Not run here (no Swift on this
+machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

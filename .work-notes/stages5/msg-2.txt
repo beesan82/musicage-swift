@@ -1,0 +1,20 @@
+Stage: fill the glyphs with the ink's body gradient
+
+Port of inkBody / accentBody (surgeColors.ts) and of GlyphLayer's
+LinearGradient: each glyph is filled from its top (0.88 of its size
+above the baseline) to its foot (0.12 below), the ink lit 12% toward the
+lamp on top and shaded 10% toward the ground at the foot, the accent
+leaning 30% toward the high accent on top. The gradient lives in the
+glyph's own coordinates, so it turns and scales with the glyph.
+
+As in LyricStage.tsx, the body is on the line on stage, the leaving
+line, the idle clock and its scatter, and the nameplate's / sheet's
+title; context lines, artist rows, the caption and the note stay flat.
+The clock's weekday takes the accent body.
+
+Core: GlyphBody.swift (constants, inkBody, accentBody, StageInks,
+GlyphFill). DrawGlyph carries its size for the gradient.
+
+Tests: GlyphBodyTests (4 cases). Not run here (no Swift on this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

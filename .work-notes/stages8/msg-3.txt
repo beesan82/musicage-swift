@@ -1,0 +1,18 @@
+Complication: meter bars instead of the letter M
+
+The owner's verdict on the circular complication: the single "M" looks
+poor. The mark is now four upright bars of different heights on one
+baseline, after the app's band meter, drawn as a SwiftUI Shape
+(MeterBars).
+
+- Circular: the bars alone on the accessory backdrop, no letter.
+- Rectangular: the bars, then "MUSICAGE"; the rule under the word is
+  gone.
+- Inline: unchanged (the word only).
+
+No colour is named; the bars are widgetAccentable and take the face's
+tint.
+
+Not compiled or run here (no Swift toolchain on this machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

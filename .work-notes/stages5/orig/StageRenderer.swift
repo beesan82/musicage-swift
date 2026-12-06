@@ -1,0 +1,1116 @@
+import CoreGraphics
+import MusicageCore
+import SwiftUI
+
+/// What the stage shows, decided from the model's state (useStageSource's
+/// source selection): a synced line, the plain lyric sheet, the unsynced
+/// nameplate, or the idle clock.
+enum StageSourceKind: Equatable {
+    case idle
+    case synced
+    case plain
+    case unsynced(UnsyncedKind)
+}
+
+@MainActor
+func stageSourceKind(model: StageModel) -> StageSourceKind {
+    let result = model.recognition.result
+    if let schedule = model.schedule, schedule.index >= 0,
+       case .timestamped = result {
+        return .synced
+    }
+    if let result, let kind = result.unsyncedKind, let track = result.track,
+       model.confirmedTrackId == track.trackId, !model.roomQuiet {
+        if kind == .plain, case .plain(_, let text) = result, isPrintablePlain(text) {
+            return .plain
+        }
+        return .unsynced(kind)
+    }
+    return .idle
+}
+
+/// Plain lyrics with something printable get the lyric sheet; blank text
+/// stays the nameplate (useStageSource.ts `printablePlain`).
+func isPrintablePlain(_ text: String) -> Bool {
+    !plainParagraphs(text).isEmpty
+}
+
+/// Draws the stage's Canvas: the texture ground, the current lyric line
+/// (with the previous line's exit, its context lines and its ornament),
+/// the idle clock, the nameplate, the plain lyric sheet, the band meter
+/// and the caption row. Scene state (built glyph layouts, the exiting line, the
+/// drop's bookkeeping) lives here, rebuilt only when the schedule changes.
+@MainActor
+final class StageRenderer {
+    private let builder = StageSceneBuilder()
+    private let textureDriver = TextureDriver()
+
+    private struct LineScene {
+        var identity: String
+        var glyphs: [DrawGlyph]
+        var direction: LineDirection
+        var bounds: SpikeRect
+        var sizePx: Double
+        var startedAtMs: Double
+        var anchorMs: Double?
+        var isDropLine: Bool
+        var seed: Double
+        /// The neighbours, laid out once with the line (ContextLine.swift);
+        /// nil for an xl line, a missing neighbour or a blank one.
+        var prev: ContextScene?
+        var next: ContextScene?
+    }
+
+    /// A context line ready to draw: its glyphs and its accent rule.
+    private struct ContextScene {
+        var glyphs: [DrawGlyph]
+        var rule: SpikeRect
+    }
+
+    private struct ExitingScene {
+        var glyphs: [DrawGlyph]
+        var entrance: Entrance
+        var exitStartMs: Double
+        var seed: Double
+    }
+
+    private var current: LineScene?
+    private var exiting: ExitingScene?
+    private var idleExiting: ExitingScene?
+    private var lastDropAtMs: Double?
+    private var dropConsumed = false
+    private var clockKey: String?
+    private var clockGlyphs: [ClockGlyph] = []
+    private var clockCaption: IdleCaption?
+    /// When the idle clock last came on stage: its rise runs from here.
+    private var idleRiseFromMs: Double?
+    /// Whether the clock was drawn on the previous frame / on this one,
+    /// to see it come on stage.
+    private var idleWasDrawn = false
+    private var idleDrawnThisFrame = false
+    /// The nameplate or the plain lyric sheet on stage.
+    private var plate: PlateScene?
+    private var clockFocus = SurfaceModel.idleFocus
+    /// What the last idle draw built, for the settings sheet's development
+    /// block: the clock's glyph count and whether the scene builder fell
+    /// back to a system font. A black idle stage can be told apart with
+    /// this (no glyphs built / fallback font / glyphs built but unseen).
+    private(set) var clockDiagnostic = "時計はまだ描かれていません"
+
+    // The visualizer's meter state (bandMeter.ts): the three band
+    // followers, the bars-bold peaks, and the pattern crossfade.
+    private var meterLow: Double = 0
+    private var meterMid: Double = 0
+    private var meterHigh: Double = 0
+    private var meterLastTs: Double?
+    private var meterPeaks: [Double] = []
+    private var vizKey: VisualizerKey = .bars
+    private var vizLeaving: (key: VisualizerKey, atMs: Double)?
+
+    /// One glyph of the idle clock (idleComposition.ts): the weekday is
+    /// drawn in the accent; the seconds and the date carry an alpha.
+    private struct ClockGlyph {
+        var glyph: DrawGlyph
+        var accent: Bool
+        var alpha: Double
+    }
+
+    /// The nameplate (nameplate.ts) or the plain lyric sheet
+    /// (plainSheet.ts), built once per track and stage size.
+    private struct PlateScene {
+        var key: String
+        var startedAtMs: Double
+        /// The beat head the title's entrance lands on after a drop.
+        var anchorMs: Double?
+        var isDropLine: Bool
+        var titleGlyphs: [DrawGlyph]
+        var titleDirection: LineDirection
+        /// Where the lamp lies: the title's box, or the sheet's body.
+        var focusBounds: SpikeRect
+        var artistGlyphs: [DrawGlyph]
+        /// The 12x2 accent rule; nil on a nameplate without an artist.
+        var rule: SpikeRect?
+        /// The nameplate's rule sits with the artist at caption strength;
+        /// the sheet's rule is printed at full strength.
+        var ruleWithArtist: Bool
+        var note: StageNote
+        var noteText: String
+        /// The sheet's whole body as one outline (nil on the nameplate).
+        var body: Path?
+    }
+
+    // MARK: - Frame
+
+    func draw(
+        model: StageModel,
+        settings: MusicageSettings,
+        in context: inout GraphicsContext,
+        size: CGSize,
+        insets: EdgeInsets,
+        date: Date,
+        reduceMotion: Bool
+    ) {
+        let now = StageModel.nowMs()
+        let beat = model.latestBeat
+        let palette = model.direction?.palette ?? .defaultPalette
+        let kind = stageSourceKind(model: model)
+
+        let viewport = StageViewport(
+            width: Double(size.width), height: Double(size.height),
+            insetTop: Double(insets.top), insetBottom: Double(insets.bottom)
+        )
+        let captionAscent = builder.metrics(
+            file: builder.fontFile(.gothic, .regular),
+            scalar: "0".unicodeScalars.first!, sizePx: viewport.width * DirectionSize.xs.ratio
+        ).ascent
+        let area = StageLayout.printArea(viewport: viewport, captionAscent: captionAscent)
+
+        handleDrop(model: model)
+
+        // The ground: the palette's colour, textured unless the settings
+        // pin it off. The texture kind is the direction's, or the pinned
+        // one; idle without a song falls back to grain (the Expo rule).
+        let bgColor = color(palette.background)
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(bgColor))
+
+        let focus = focusPoint(model: model, kind: kind, area: area, size: size)
+        if let textureKind = textureKind(model: model, settings: settings, kind: kind) {
+            let uniforms = TextureUniforms(
+                pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
+                energy: beat.energy,
+                low: model.envelopeLow, mid: model.envelopeMid, high: model.envelopeHigh,
+                confidence: beat.confidence,
+                drop: textureDropAmount(
+                    dip: model.dropAtMs.map { dropDipAmount(sinceMs: now - $0) } ?? 0,
+                    reducedMotion: reduceMotion
+                ),
+                background: hexToRgb01(palette.background) ?? Rgb01(r: 0.04, g: 0.04, b: 0.05),
+                light: hexToRgb01(lightHexFor(palette)) ?? Rgb01(r: 0.85, g: 0.8, b: 0.68),
+                focus: focus,
+                silence: beat.silence ? 1 : 0,
+                // Wrapped hourly (float precision on long sessions) and
+                // held at 0 under reduced motion.
+                timeSeconds: textureTimeSeconds(nowMs: now, reducedMotion: reduceMotion)
+            )
+            let shader = textureDriver.shader(
+                kind: textureKind, size: size, date: date, uniforms: uniforms,
+                reducedMotion: reduceMotion
+            )
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .shader(shader))
+        }
+
+        // Burn-in drift: ±8 px on two slow cycles (73 s / 113 s), at rest
+        // under reduced motion. The ground itself does not drift; the
+        // chrome takes the same offset in StageView.
+        let drift = burnInDrift(
+            timeSeconds: date.timeIntervalSinceReferenceDate, reducedMotion: reduceMotion
+        )
+        context.translateBy(x: drift.x, y: drift.y)
+
+        switch kind {
+        case .synced:
+            // The visualizer sits behind the line (StageVisualizer).
+            plate = nil
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
+        case .idle:
+            plate = nil
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            drawIdle(model: model, in: &context, viewport: viewport, palette: palette, now: now, date: date, reduceMotion: reduceMotion)
+        case .plain, .unsynced:
+            // The meter is drawn first, under every glyph (LyricStage.tsx).
+            drawVisualizer(model: model, kind: kind, in: &context, area: area, palette: palette, now: now, reduceMotion: reduceMotion)
+            if idleExiting != nil {
+                drawIdleExit(model: model, in: &context, palette: palette, now: now)
+            }
+            drawPlate(
+                model: model, kind: kind, in: &context, area: area, viewport: viewport,
+                palette: palette, now: now, date: date, reduceMotion: reduceMotion
+            )
+        }
+        idleWasDrawn = idleDrawnThisFrame
+        idleDrawnThisFrame = false
+    }
+
+    // MARK: - Drop bookkeeping
+
+    private func handleDrop(model: StageModel) {
+        guard let dropAt = model.dropAtMs, dropAt != lastDropAtMs else { return }
+        lastDropAtMs = dropAt
+        dropConsumed = false
+        // The idle clock scatters out on the drop's beat head, whichever
+        // composition the drop lands on — when it is the clock that is on
+        // stage and it has finished rising (LyricStage.tsx: a clock still
+        // on its way in is simply replaced).
+        let risen = idleRiseFromMs.map { dropAt - $0 >= Motion.entranceDurationMsBase(.rise) } ?? true
+        if idleWasDrawn, risen, !clockGlyphs.isEmpty, let dropBeat = model.dropBeat {
+            let head = Motion.dropHeadMs(
+                fireAtMs: dropAt, nextBeatAtMs: dropBeat.nextBeatAtMs,
+                periodMs: dropBeat.periodMs, confidence: dropBeat.confidence
+            )
+            idleExiting = ExitingScene(
+                glyphs: clockGlyphs.map(\.glyph), entrance: .scatter, exitStartMs: head, seed: 1
+            )
+        }
+    }
+
+    private func textureKind(model: StageModel, settings: MusicageSettings, kind: StageSourceKind) -> TextureKind? {
+        switch settings.texturePreference {
+        case .none: return nil
+        case .auto: return model.direction?.texture ?? .grain
+        default: return settings.texturePreference.texture
+        }
+    }
+
+    private func focusPoint(model: StageModel, kind: StageSourceKind, area: PrintArea, size: CGSize) -> UvPoint {
+        if kind == .synced, let current {
+            return UvPoint(
+                x: (current.bounds.x + current.bounds.width / 2) / Double(size.width),
+                y: (current.bounds.y + current.bounds.height / 2) / Double(size.height)
+            )
+        }
+        if kind == .idle { return clockFocus }
+        // The nameplate's title is the line on stage; on the lyric sheet
+        // the lamp lies on the body (the whole text), not on the heading.
+        if let plate, plate.focusBounds.width > 0 {
+            return UvPoint(
+                x: plate.focusBounds.midX / Double(size.width),
+                y: plate.focusBounds.midY / Double(size.height)
+            )
+        }
+        return SurfaceModel.idleFocus
+    }
+
+    // MARK: - Synced lines
+
+    private func drawSynced(
+        model: StageModel,
+        settings: MusicageSettings,
+        in context: inout GraphicsContext,
+        area: PrintArea,
+        viewport: StageViewport,
+        palette: Palette,
+        now: Double,
+        reduceMotion: Bool
+    ) {
+        guard let schedule = model.schedule,
+              case .timestamped(_, let lines, _) = model.recognition.result,
+              let direction = model.direction,
+              schedule.index >= 0, schedule.index < lines.count,
+              schedule.index < direction.lines.count
+        else { return }
+        let lineDirection = direction.lines[schedule.index]
+        let identity = "\(lines[schedule.index].text)|\(schedule.index)|\(schedule.startedAtMs)|\(settings.sizeScale)"
+
+        if current?.identity != identity {
+            if let old = current {
+                exiting = ExitingScene(
+                    glyphs: old.glyphs, entrance: old.direction.entrance,
+                    exitStartMs: schedule.startedAtMs, seed: old.seed
+                )
+            }
+            // The settings' size scale enters as a wider layout viewport:
+            // SIZE_RATIO is a share of the width, so the glyph size grows
+            // with it while the print area stays put.
+            // The line and its context lines keep clear of the room its
+            // ornament takes (Ornaments.tsx lineArea).
+            let numeral = numeralMetrics(viewport: viewport)
+            let inner = lineArea(
+                area, ornament: lineDirection.ornament, orientation: lineDirection.orientation,
+                numeralAscent: numeral.ascent, numeralDescent: numeral.descent
+            )
+            let scene = builder.lineScene(
+                text: lines[schedule.index].text,
+                direction: lineDirection,
+                viewportWidth: viewport.width * settings.sizeScale,
+                area: inner
+            )
+            // Context lines: never beside an xl line.
+            var prevScene: ContextScene?
+            var nextScene: ContextScene?
+            if lineDirection.size != .xl {
+                let vertical = lineDirection.orientation == .vertical
+                if schedule.index - 1 >= 0 {
+                    prevScene = contextScene(
+                        text: lines[schedule.index - 1].text, side: .prev, mainBounds: scene.bounds,
+                        vertical: vertical, viewport: viewport, area: inner
+                    )
+                }
+                if schedule.index + 1 < lines.count {
+                    nextScene = contextScene(
+                        text: lines[schedule.index + 1].text, side: .next, mainBounds: scene.bounds,
+                        vertical: vertical, viewport: viewport, area: inner
+                    )
+                }
+            }
+            var anchor: Double?
+            var isDropLine = false
+            if let landsAt = schedule.landsAtMs {
+                anchor = landsAt
+            } else if let dropAt = model.dropAtMs, !dropConsumed, dropAt <= schedule.startedAtMs + 1 {
+                // The first line of a newly recognized song drops in on the
+                // beat head the drop was aimed at.
+                if let dropBeat = model.dropBeat {
+                    anchor = Motion.dropHeadMs(
+                        fireAtMs: dropAt, nextBeatAtMs: dropBeat.nextBeatAtMs,
+                        periodMs: dropBeat.periodMs, confidence: dropBeat.confidence
+                    )
+                } else {
+                    anchor = dropAt
+                }
+                isDropLine = true
+                dropConsumed = true
+            }
+            current = LineScene(
+                identity: identity, glyphs: scene.glyphs, direction: lineDirection,
+                bounds: scene.bounds, sizePx: scene.sizePx,
+                startedAtMs: schedule.startedAtMs, anchorMs: anchor,
+                isDropLine: isDropLine, seed: Double(schedule.index + 1),
+                prev: prevScene, next: nextScene
+            )
+        }
+        guard let scene = current else { return }
+        let beat = model.latestBeat
+
+        // The idle clock scattering out under the drop's first line.
+        if idleExiting != nil {
+            drawIdleExit(model: model, in: &context, palette: palette, now: now)
+        }
+
+        // The exiting previous line.
+        if let exiting {
+            let duration = Motion.exitDurationMs(exiting.entrance, glyphCount: exiting.glyphs.count, periodMs: beat.periodMs ?? 0)
+            let elapsed = now - exiting.exitStartMs
+            if duration > 0, elapsed < duration {
+                drawGlyphs(
+                    exiting.glyphs, in: &context, color: color(surgeInk(palette, surge: model.surgeValue)),
+                    input: { glyph in
+                        MotionInput(
+                            entrance: exiting.entrance, hold: .still, elapsedMs: elapsed,
+                            glyphIndex: glyph.index, glyphCount: exiting.glyphs.count,
+                            emphasized: glyph.emphasized, timeMs: now,
+                            lastOnsetAtMs: model.lastOnsetAtMs, nextBeatAtMs: beat.nextBeatAtMs ?? 0,
+                            periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
+                            feel: direction.tempoFeel.factor, confidence: beat.confidence,
+                            reducedMotion: reduceMotion, silent: beat.silence,
+                            seed: exiting.seed, exiting: true
+                        )
+                    }
+                )
+            } else if elapsed >= duration {
+                self.exiting = nil
+            }
+        }
+
+        // Context lines (LyricStage.tsx contextLine): the neighbours in
+        // gothic xs at half strength, each with its 10x2 accent rule,
+        // fading in with the line.
+        if settings.showContextLines {
+            for neighbour in [scene.prev, scene.next] {
+                guard let neighbour else { continue }
+                drawContext(
+                    neighbour, in: &context, palette: palette, surge: model.surgeValue,
+                    elapsedMs: now - scene.startedAtMs, now: now,
+                    periodMs: beat.periodMs ?? 0, seed: scene.seed, reduceMotion: reduceMotion
+                )
+            }
+        }
+
+        drawOrnament(
+            scene.direction, bounds: scene.bounds, in: &context, area: area,
+            viewport: viewport, palette: palette, surge: model.surgeValue, bar: beat.bar
+        )
+
+        // The surge glow on the emphasized glyphs (at most three).
+        let pulse = Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
+        let amount = glowAmount(pulse: pulse, surge: model.surgeValue, confidence: beat.confidence)
+        if amount > 0, glowEnabled(reducedMotion: reduceMotion) {
+            let emphasized = scene.glyphs.filter(\.emphasized).prefix(glowMaxGlyphs)
+            if !emphasized.isEmpty {
+                context.drawLayer { layer in
+                    layer.addFilter(.blur(radius: glowRadiusPx(amount)))
+                    layer.opacity = glowOpacity(amount)
+                    let accent = color(surgeAccent(palette, surge: model.surgeValue))
+                    for glyph in emphasized {
+                        drawOne(glyph, in: &layer, color: accent, transform: .identity)
+                    }
+                }
+            }
+        }
+
+        let ink = color(surgeInk(palette, surge: model.surgeValue))
+        let elapsed = scene.anchorMs.map { now - $0 } ?? (now - scene.startedAtMs)
+        let anticipation = scene.anchorMs.map { max(0, $0 - scene.startedAtMs) } ?? 0
+        // The line on stage stands on a grounding shadow: the ground's
+        // own colour, a little below, blurred (LINE_SHADOW_* in the Expo
+        // stage). Only this line has it — not the context lines, the
+        // caption, or the line on its way out.
+        let shadow = color(palette.background).opacity(lineShadowAlpha)
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
+            drawGlyphs(
+                scene.glyphs, in: &layer, color: ink,
+                input: { glyph in
+                    MotionInput(
+                        entrance: scene.isDropLine ? .drop : scene.direction.entrance,
+                        hold: scene.direction.hold,
+                        elapsedMs: elapsed,
+                        glyphIndex: glyph.index, glyphCount: scene.glyphs.count,
+                        emphasized: glyph.emphasized, timeMs: now,
+                        lastOnsetAtMs: model.lastOnsetAtMs, nextBeatAtMs: beat.nextBeatAtMs ?? 0,
+                        periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
+                        feel: direction.tempoFeel.factor, bar: beat.bar,
+                        confidence: beat.confidence, reducedMotion: reduceMotion,
+                        silent: beat.silence, seed: scene.seed,
+                        anticipationMs: anticipation
+                    )
+                }
+            )
+        }
+    }
+
+    /// gothic s metrics, for the numeral ornament and its reach.
+    private func numeralMetrics(viewport: StageViewport) -> GlyphMetrics {
+        builder.metrics(
+            file: builder.fontFile(.gothic, .regular),
+            scalar: "0".unicodeScalars.first!, sizePx: viewport.width * DirectionSize.s.ratio
+        )
+    }
+
+    private func contextScene(
+        text: String, side: ContextSide, mainBounds: SpikeRect, vertical: Bool,
+        viewport: StageViewport, area: PrintArea
+    ) -> ContextScene? {
+        let file = builder.fontFile(.gothic, .regular)
+        guard let layout = contextLine(
+            text: text, side: side, mainBounds: mainBounds, vertical: vertical,
+            viewportWidth: viewport.width, area: area, measure: builder.glyphMeasure(file: file)
+        ) else { return nil }
+        return ContextScene(glyphs: placedGlyphs(layout.glyphs, file: file), rule: layout.rule)
+    }
+
+    /// DrawGlyphs for glyphs MusicageCore has already placed.
+    private func placedGlyphs(_ glyphs: [PlacedGlyph], file: String) -> [DrawGlyph] {
+        glyphs.enumerated().map { order, g in
+            DrawGlyph(
+                path: builder.path(file: file, scalar: g.scalar, sizePx: g.sizePx),
+                x: g.x, y: g.y, rotateDeg: g.rotateDeg,
+                pivot: CGPoint(x: g.metrics.advance / 2, y: (g.metrics.ascent + g.metrics.descent) / 2),
+                index: order, count: glyphs.count, emphasized: false
+            )
+        }
+    }
+
+    /// A context line: flat, in the ink leaned toward the lamp, at half
+    /// strength, its rule in the accent. It enters with the Expo context
+    /// direction's `fade` and then stands still.
+    private func drawContext(
+        _ scene: ContextScene, in context: inout GraphicsContext, palette: Palette,
+        surge: Double, elapsedMs: Double, now: Double, periodMs: Double, seed: Double,
+        reduceMotion: Bool
+    ) {
+        var ruleContext = context
+        ruleContext.opacity = ContextLineConstants.opacity
+        ruleContext.fill(Path(cgRect(scene.rule)), with: .color(color(surgeAccent(palette, surge: surge))))
+        let ink = color(contextInk(ink: surgeInk(palette, surge: surge), light: lightHexFor(palette)))
+        for glyph in scene.glyphs {
+            let transform = Motion.glyphTransform(MotionInput(
+                entrance: .fade, hold: .still, elapsedMs: elapsedMs,
+                glyphIndex: glyph.index, glyphCount: scene.glyphs.count,
+                timeMs: now, periodMs: periodMs, reducedMotion: reduceMotion, seed: seed
+            ))
+            if transform.opacity <= 0 { continue }
+            var c = context
+            c.opacity = ContextLineConstants.opacity * transform.opacity
+            drawOne(glyph, in: &c, color: ink, transform: transform)
+        }
+    }
+
+    private func cgRect(_ r: SpikeRect) -> CGRect {
+        CGRect(x: r.x, y: r.y, width: r.width, height: r.height)
+    }
+
+    private func segmentPath(_ s: OrnamentSegment) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: s.x1, y: s.y1))
+        path.addLine(to: CGPoint(x: s.x2, y: s.y2))
+        return path
+    }
+
+    /// One row of text set glyph by glyph from `x` on `baseline` (the
+    /// caption, a note, the numeral). Returns the x after the last glyph.
+    @discardableResult
+    private func drawRow(
+        _ text: String, file: String, sizePx: Double, x: Double, baseline: Double,
+        in context: inout GraphicsContext, color: Color
+    ) -> Double {
+        var cursor = x
+        for scalar in text.unicodeScalars {
+            let m = builder.metrics(file: file, scalar: scalar, sizePx: sizePx)
+            let glyph = DrawGlyph(
+                path: builder.path(file: file, scalar: scalar, sizePx: sizePx),
+                x: cursor, y: baseline, rotateDeg: 0,
+                pivot: CGPoint(x: m.advance / 2, y: (m.ascent + m.descent) / 2),
+                index: 0, count: 0, emphasized: false
+            )
+            drawOne(glyph, in: &context, color: color, transform: .identity)
+            cursor += m.advance
+        }
+        return cursor
+    }
+
+    /// The line's ornament (Ornaments.tsx): printed marks in the palette's
+    /// ink and accent, behind the line, all inside the print area. `area`
+    /// is the whole print area (the grid fills it, the numeral heads it).
+    private func drawOrnament(
+        _ direction: LineDirection, bounds: SpikeRect, in context: inout GraphicsContext,
+        area: PrintArea, viewport: StageViewport, palette: Palette, surge: Double, bar: Int
+    ) {
+        let ink = color(surgeInk(palette, surge: surge))
+        let accent = color(surgeAccent(palette, surge: surge))
+        switch direction.ornament {
+        case .rule:
+            // In the accent on an accent line, else in the ink at 0.7.
+            var c = context
+            c.opacity = direction.accent ? 1 : OrnamentConstants.ruleInkOpacity
+            c.stroke(
+                segmentPath(ornamentRule(bounds: bounds, orientation: direction.orientation)),
+                with: .color(direction.accent ? accent : ink), lineWidth: OrnamentConstants.ruleWidth
+            )
+        case .frame:
+            let frame = ornamentFrame(bounds: bounds)
+            var c = context
+            c.opacity = OrnamentConstants.frameOpacity
+            c.stroke(Path(cgRect(frame.inner)), with: .color(ink), lineWidth: OrnamentConstants.frameWidth)
+            c.stroke(Path(cgRect(frame.outer)), with: .color(ink), lineWidth: OrnamentConstants.frameOuterWidth)
+        case .circle:
+            let circle = ornamentCircle(bounds: bounds, area: area)
+            var c = context
+            c.opacity = OrnamentConstants.circleOpacity
+            c.stroke(
+                Path(ellipseIn: CGRect(
+                    x: circle.cx - circle.radius, y: circle.cy - circle.radius,
+                    width: circle.radius * 2, height: circle.radius * 2
+                )),
+                with: .color(accent), lineWidth: OrnamentConstants.circleWidth
+            )
+        case .grid:
+            var c = context
+            c.opacity = OrnamentConstants.gridOpacity
+            for segment in ornamentGrid(area: area) {
+                c.stroke(segmentPath(segment), with: .color(ink), lineWidth: OrnamentConstants.gridWidth)
+            }
+        case .numeral:
+            // The bar number in gothic s, top right, the ink rule under it.
+            let file = builder.fontFile(.gothic, .regular)
+            let sizePx = viewport.width * DirectionSize.s.ratio
+            let text = ornamentNumeralText(bar: bar)
+            let width = text.unicodeScalars.reduce(0.0) {
+                $0 + builder.metrics(file: file, scalar: $1, sizePx: sizePx).advance
+            }
+            let metrics = numeralMetrics(viewport: viewport)
+            let numeral = ornamentNumeral(
+                area: area, textWidth: width, ascent: metrics.ascent, descent: metrics.descent
+            )
+            drawRow(text, file: file, sizePx: sizePx, x: numeral.textX, baseline: numeral.baseline, in: &context, color: accent)
+            context.fill(Path(cgRect(numeral.rule)), with: .color(ink))
+        case .none:
+            break
+        }
+    }
+
+    // MARK: - Idle clock
+
+    private func drawIdle(
+        model: StageModel, in context: inout GraphicsContext,
+        viewport: StageViewport, palette: Palette,
+        now: Double, date: Date, reduceMotion: Bool
+    ) {
+        let track = model.recognition.result?.track.map { IdleTrack(title: $0.title, artist: $0.artist) }
+        buildClockIfNeeded(viewport: viewport, date: date, track: track)
+        clockDiagnostic = "時計グリフ \(clockGlyphs.count) 字"
+            + (builder.usedFallbackFont ? "（フォント代替あり）" : "（同梱フォント）")
+        let ink = color(surgeInk(palette, surge: model.surgeValue))
+        let accent = color(surgeAccent(palette, surge: model.surgeValue))
+
+        // The clock rises when idle comes on (and again once the drop's
+        // scatter has run its course); a ticking second never restarts it.
+        if !idleWasDrawn || idleRiseFromMs == nil { idleRiseFromMs = now }
+        idleDrawnThisFrame = true
+        if idleExiting != nil {
+            drawIdleExit(model: model, in: &context, palette: palette, now: now)
+            if idleExiting == nil { idleRiseFromMs = now }
+        } else {
+            let elapsed = now - (idleRiseFromMs ?? now)
+            // One grounding shadow for the whole clock, not the caption.
+            let shadow = color(palette.background).opacity(lineShadowAlpha)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
+                for clockGlyph in clockGlyphs {
+                    let transform = Motion.glyphTransform(MotionInput(
+                        entrance: .rise, hold: .still, elapsedMs: elapsed,
+                        glyphIndex: clockGlyph.glyph.index, glyphCount: clockGlyphs.count,
+                        timeMs: now, reducedMotion: reduceMotion, seed: 0
+                    ))
+                    let opacity = transform.opacity * clockGlyph.alpha
+                    if opacity <= 0 { continue }
+                    var c = layer
+                    c.opacity = opacity
+                    drawOne(clockGlyph.glyph, in: &c, color: clockGlyph.accent ? accent : ink, transform: transform)
+                }
+            }
+        }
+
+        // The caption (the recognized track while the room is quiet): the
+        // 12x2 accent rule above gothic xs at caption strength.
+        if let caption = clockCaption {
+            let file = builder.fontFile(ClockConstants.textFace, .regular)
+            let ascent = builder.metrics(
+                file: file, scalar: "0".unicodeScalars.first!, sizePx: caption.sizePx
+            ).ascent
+            context.fill(
+                Path(CGRect(
+                    x: caption.x, y: caption.y + ascent - captionRuleGap - captionRuleHeight,
+                    width: captionRuleWidth, height: captionRuleHeight
+                )),
+                with: .color(accent)
+            )
+            var c = context
+            c.opacity = captionOpacity
+            drawRow(caption.text, file: file, sizePx: caption.sizePx, x: caption.x, baseline: caption.y, in: &c, color: ink)
+        }
+    }
+
+    /// The wall clock (idleComposition.ts): HH:MM in mincho-old fitted to
+    /// 94% of the print width, :SS in gothic at 0.32 of its size on the
+    /// same baseline, the date below with only the weekday in the accent.
+    /// Digits sit in fixed cells so a changing digit never shifts the row.
+    /// The placement itself is MusicageCore's composeClock (the port of
+    /// idleComposition.ts, with the date baseline's clamp above the meter
+    /// and the time's clamp under the print area's top); this only turns
+    /// its glyphs into outlines, once a second.
+    private func buildClockIfNeeded(viewport: StageViewport, date: Date, track: IdleTrack?) {
+        let time = ClockTime(date: date)
+        let key = "\(time.hour):\(time.minute):\(time.second)|\(time.month)/\(time.day)"
+            + "|\(viewport.width)x\(viewport.height)|\(viewport.insetTop)|\(viewport.insetBottom)"
+            + "|\(track.map { captionText($0) } ?? "")"
+        if clockKey == key, !clockGlyphs.isEmpty { return }
+        clockKey = key
+
+        let timeFile = builder.fontFile(ClockConstants.timeFace, .regular)
+        let textFile = builder.fontFile(ClockConstants.textFace, .regular)
+        let composition = composeClock(
+            now: time, viewport: viewport, track: track,
+            measure: builder.glyphMeasure(file: textFile),
+            timeMeasure: builder.glyphMeasure(file: timeFile)
+        )
+        clockGlyphs = composition.glyphs.map { g in
+            let file = g.face == .primary ? timeFile : textFile
+            let m = builder.metrics(file: file, scalar: g.scalar, sizePx: g.sizePx)
+            return ClockGlyph(
+                glyph: DrawGlyph(
+                    path: builder.path(file: file, scalar: g.scalar, sizePx: g.sizePx),
+                    x: g.x, y: g.y, rotateDeg: 0,
+                    pivot: CGPoint(x: m.advance / 2, y: (m.ascent + m.descent) / 2),
+                    index: g.index, count: composition.glyphs.count, emphasized: false
+                ),
+                accent: g.accent,
+                alpha: g.alpha
+            )
+        }
+        clockCaption = composition.caption
+        clockFocus = UvPoint(
+            x: composition.focus.x / viewport.width,
+            y: composition.focus.y / viewport.height
+        )
+    }
+
+    /// The idle clock's scatter exit, shared by every composition the
+    /// drop can land on. Clears itself when the exit has run its course.
+    private func drawIdleExit(model: StageModel, in context: inout GraphicsContext, palette: Palette, now: Double) {
+        guard let idleExiting else { return }
+        let beat = model.latestBeat
+        let duration = Motion.exitDurationMs(.scatter, glyphCount: idleExiting.glyphs.count, periodMs: beat.periodMs ?? 0)
+        let elapsed = now - idleExiting.exitStartMs
+        if elapsed < duration {
+            drawGlyphs(
+                idleExiting.glyphs, in: &context, color: color(palette.ink),
+                input: { glyph in
+                    MotionInput(
+                        entrance: .scatter, elapsedMs: elapsed,
+                        glyphIndex: glyph.index, glyphCount: idleExiting.glyphs.count,
+                        timeMs: now, periodMs: beat.periodMs ?? 0,
+                        seed: idleExiting.seed, exiting: true
+                    )
+                }
+            )
+        } else {
+            self.idleExiting = nil
+        }
+    }
+
+    // MARK: - Meter and caption
+
+    /// The stage's visualizer (src/visualizer + bandMeter.ts): the plan
+    /// for this stage (patterns.ts) — the clock and, until a song's
+    /// pattern is chosen, every stage draws `bars`; the plain sheet draws
+    /// `bars-bold`; a song's chosen pattern is drawn where it has a
+    /// renderer and falls back to `bars` where it does not (the Expo
+    /// registry likewise only draws the two foot patterns today). A
+    /// pattern change crossfades over 1200 ms. The three band followers
+    /// (meterFollow over meterTarget at the visualizer gain) are shared
+    /// by both variants; Expo runs one BandMeter per stage mount.
+    private func drawVisualizer(
+        model: StageModel, kind: StageSourceKind,
+        in context: inout GraphicsContext, area: PrintArea, palette: Palette, now: Double,
+        reduceMotion: Bool
+    ) {
+        let stage: VisualizerStage
+        switch kind {
+        case .idle: stage = .clock
+        case .plain: stage = .sheet
+        case .unsynced: stage = .nameplate
+        case .synced: stage = .synced
+        }
+        let plan = planStageVisualizer(stage: stage, songPattern: model.songPattern) {
+            $0 == .bars || $0 == .barsBold
+        }
+
+        // The followers run once per draw, whichever variant is shown.
+        let dt = meterLastTs.map { now - $0 } ?? 16
+        meterLastTs = now
+        let silence = model.latestBeat.silence ? 1.0 : 0.0
+        meterLow = meterFollow(current: meterLow, target: meterTarget(band: model.envelopeLow, silence: silence), dtMs: dt)
+        meterMid = meterFollow(current: meterMid, target: meterTarget(band: model.envelopeMid, silence: silence), dtMs: dt)
+        meterHigh = meterFollow(current: meterHigh, target: meterTarget(band: model.envelopeHigh, silence: silence), dtMs: dt)
+
+        // Under reduced motion the followers stand still at 0 and the row
+        // is the printed base scale: no peaks, no flash (BandMeter.tsx),
+        // and a pattern change is swapped at once (StageVisualizer.tsx).
+        if reduceMotion {
+            meterLow = 0
+            meterMid = 0
+            meterHigh = 0
+        }
+
+        if plan.key != vizKey {
+            vizLeaving = reduceMotion ? nil : (key: vizKey, atMs: now)
+            vizKey = plan.key
+        }
+        var rows: [(key: VisualizerKey, fade: Double)] = []
+        if let leaving = vizLeaving {
+            let f = crossfadeIn(now - leaving.atMs)
+            if f >= 1 {
+                vizLeaving = nil
+                rows.append((vizKey, 1))
+            } else {
+                rows.append((leaving.key, 1 - f))
+                rows.append((vizKey, f))
+            }
+        } else {
+            rows.append((vizKey, 1))
+        }
+        for row in rows where row.fade > 0 {
+            drawMeterRow(
+                key: row.key, opacityScale: plan.opacityScale * row.fade,
+                model: model, in: &context, area: area, palette: palette,
+                dtMs: dt, silence: silence, now: now, reduceMotion: reduceMotion
+            )
+        }
+    }
+
+    /// One meter row at the foot of the print area: the rules, and for
+    /// `bars-bold` the peak ticks and the kick's accent on the low side
+    /// (bandMeter.ts / BandMeter.tsx).
+    private func drawMeterRow(
+        key: VisualizerKey, opacityScale: Double,
+        model: StageModel, in context: inout GraphicsContext,
+        area: PrintArea, palette: Palette,
+        dtMs: Double, silence: Double, now: Double, reduceMotion: Bool
+    ) {
+        let variant: MeterVariant = key == .barsBold ? .barsBold : .bars
+        let count = meterRuleCount(variant)
+        let baseline = area.bottom
+        // The rules are printed in the stage's ink as it is now (the
+        // surge tint included), the kick's ticks in its accent.
+        let ink = color(surgeInk(palette, surge: model.surgeValue))
+        let bold = variant == .barsBold
+        var flash: Double = 0
+        if bold {
+            if meterPeaks.count != count {
+                meterPeaks = [Double](repeating: 0, count: count)
+            }
+            flash = reduceMotion ? 0 : meterKickFlash(
+                pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
+                low: meterLow, silence: silence
+            )
+        }
+        for i in 0..<count {
+            let p = count <= 1 ? 0 : Double(i) / Double(count - 1)
+            let shape = meterShape(index: i, count: count)
+            let value = meterBandAt(p, low: meterLow, mid: meterMid, high: meterHigh)
+            let height = meterRuleHeight(value: value, shape: shape)
+            let x = meterRuleX(index: i, count: count, x: area.left, width: area.width)
+            var c = context
+            c.opacity = MeterConstants.opacity * opacityScale
+            c.fill(
+                Path(CGRect(x: x, y: baseline - height, width: MeterConstants.ruleWidth, height: height)),
+                with: .color(ink)
+            )
+            if bold {
+                let peak = reduceMotion ? 0 : meterPeakFollow(peak: meterPeaks[i], value: value * shape, dtMs: dtMs)
+                meterPeaks[i] = peak
+                let top = meterPeakTop(peak: peak, baseline: baseline)
+                c.fill(
+                    Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
+                    with: .color(ink)
+                )
+                if flash > 0, meterKickSide(index: i, count: count) {
+                    var lit = context
+                    lit.opacity = MeterConstants.opacity * flash * opacityScale
+                    lit.fill(
+                        Path(CGRect(x: x, y: top, width: MeterConstants.ruleWidth, height: MeterConstants.peakHeight)),
+                        with: .color(color(surgeAccent(palette, surge: model.surgeValue)))
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: - Nameplate and plain lyric sheet
+
+    /// The nameplate (a recognized song the stage cannot follow) or the
+    /// plain lyric sheet (unsynced lyrics printed whole), set by
+    /// MusicageCore's composeNameplate / composePlainSheet and drawn as the
+    /// Expo stage draws them (LyricStage.tsx, PlainBody.tsx): the title is
+    /// the line on stage (its direction's entrance, the grounding shadow),
+    /// the artist row fades in flat at caption strength, the accent rule,
+    /// the note on the caption row, and on the sheet the whole body fading
+    /// in after its delay. A blank title has neither: the clock stays.
+    private func drawPlate(
+        model: StageModel, kind: StageSourceKind, in context: inout GraphicsContext,
+        area: PrintArea, viewport: StageViewport, palette: Palette, now: Double, date: Date,
+        reduceMotion: Bool
+    ) {
+        guard let result = model.recognition.result, let track = result.track else { return }
+        var plainText: String?
+        if kind == .plain, case .plain(_, let text) = result { plainText = text }
+        let key = "\(plainText == nil ? "title" : "plain"):\(track.artist)/\(track.title)"
+            + "|\(viewport.width)x\(viewport.height)|\(viewport.insetTop)|\(viewport.insetBottom)"
+            + "|\(model.direction?.lines.first?.font.rawValue ?? "")|\(plainText?.utf16.count ?? 0)"
+        if plate?.key != key {
+            plate = buildPlate(
+                key: key, track: track, plainText: plainText, kind: kind, model: model,
+                area: area, viewport: viewport, now: now
+            )
+        }
+        guard let plate else {
+            // Nothing to print (a blank title): the stage shows the clock.
+            drawIdle(
+                model: model, in: &context, viewport: viewport, palette: palette,
+                now: now, date: date, reduceMotion: reduceMotion
+            )
+            return
+        }
+        let beat = model.latestBeat
+        let ink = color(surgeInk(palette, surge: model.surgeValue))
+        let accent = color(surgeAccent(palette, surge: model.surgeValue))
+        let feel = model.direction?.tempoFeel.factor ?? 1
+        let elapsed = now - plate.startedAtMs
+
+        // The body: flat palette ink, no shadow, no motion; only its
+        // opacity moves (PlainBody.tsx).
+        if let body = plate.body {
+            let opacity = reduceMotion
+                ? 1
+                : plainBodyOpacity(elapsedMs: elapsed - PlainSheetConstants.bodyDelayMs)
+            if opacity > 0 {
+                var c = context
+                c.opacity = opacity
+                c.fill(body, with: .color(color(palette.ink)))
+            }
+        }
+
+        // The title, as the line on stage.
+        let titleElapsed = plate.anchorMs.map { now - $0 } ?? elapsed
+        let anticipation = plate.anchorMs.map { max(0, $0 - plate.startedAtMs) } ?? 0
+        let shadow = color(palette.background).opacity(lineShadowAlpha)
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: shadow, radius: lineShadowBlur, x: 0, y: lineShadowDy))
+            drawGlyphs(
+                plate.titleGlyphs, in: &layer, color: ink,
+                input: { glyph in
+                    MotionInput(
+                        entrance: plate.isDropLine ? .drop : plate.titleDirection.entrance,
+                        hold: plate.titleDirection.hold,
+                        elapsedMs: titleElapsed,
+                        glyphIndex: glyph.index, glyphCount: plate.titleGlyphs.count,
+                        timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs,
+                        nextBeatAtMs: beat.nextBeatAtMs ?? 0, periodMs: beat.periodMs ?? 0,
+                        low: model.envelopeLow, feel: feel, bar: beat.bar,
+                        confidence: beat.confidence, reducedMotion: reduceMotion,
+                        silent: beat.silence, seed: plateSeed, anticipationMs: anticipation
+                    )
+                }
+            )
+        }
+
+        // The artist row: flat, at caption strength, fading in.
+        if let rule = plate.rule {
+            var c = context
+            c.opacity = plate.ruleWithArtist ? captionOpacity : 1
+            c.fill(Path(cgRect(rule)), with: .color(accent))
+        }
+        for glyph in plate.artistGlyphs {
+            let transform = Motion.glyphTransform(MotionInput(
+                entrance: .fade, hold: .still, elapsedMs: titleElapsed,
+                glyphIndex: glyph.index, glyphCount: plate.artistGlyphs.count,
+                timeMs: now, periodMs: beat.periodMs ?? 0, reducedMotion: reduceMotion,
+                seed: plateSeed, anticipationMs: anticipation
+            ))
+            if transform.opacity <= 0 { continue }
+            var c = context
+            c.opacity = captionOpacity * transform.opacity
+            drawOne(glyph, in: &c, color: ink, transform: transform)
+        }
+
+        // The note: static, gothic xs on the caption row.
+        var noteContext = context
+        noteContext.opacity = captionOpacity
+        drawRow(
+            plate.noteText, file: builder.fontFile(.gothic, .regular), sizePx: plate.note.sizePx,
+            x: plate.note.x, baseline: plate.note.y, in: &noteContext, color: ink
+        )
+    }
+
+    /// TITLE_INDEX (-3) + 1 in LyricStage.tsx: the plates' motion seed.
+    private let plateSeed: Double = -2
+
+    private func buildPlate(
+        key: String, track: Track, plainText: String?, kind: StageSourceKind, model: StageModel,
+        area: PrintArea, viewport: StageViewport, now: Double
+    ) -> PlateScene? {
+        let faces = idleFaces(model.direction)
+        let idleTrack = IdleTrack(title: track.title, artist: track.artist)
+        let measureFor: (FontKey, FontWeight) -> GlyphMeasure = { [builder] font, weight in
+            builder.glyphMeasure(file: builder.fontFile(font, weight))
+        }
+        let secondaryFile = builder.fontFile(faces.secondary, .regular)
+
+        // The first plate after a recognition drop lands on the drop's
+        // beat head, as a synced song's first line does.
+        var anchor: Double?
+        var isDropLine = false
+        if let dropAt = model.dropAtMs, !dropConsumed, dropAt <= now + 1 {
+            if let dropBeat = model.dropBeat {
+                anchor = Motion.dropHeadMs(
+                    fireAtMs: dropAt, nextBeatAtMs: dropBeat.nextBeatAtMs,
+                    periodMs: dropBeat.periodMs, confidence: dropBeat.confidence
+                )
+            } else {
+                anchor = dropAt
+            }
+            isDropLine = true
+            dropConsumed = true
+        }
+
+        if let plainText {
+            guard let sheet = composePlainSheet(
+                track: idleTrack, text: plainText, faces: faces,
+                viewportWidth: viewport.width, area: area, measureFor: measureFor
+            ) else { return nil }
+            // The body as one outline: every run's glyphs, placed once.
+            let bodyFile = builder.fontFile(sheet.bodyFont, .regular)
+            var body = Path()
+            for run in sheet.body.runs {
+                var x = run.x
+                for scalar in run.text.unicodeScalars {
+                    var transform = CGAffineTransform(translationX: x, y: run.y)
+                    if run.rotateDeg != 0 {
+                        transform = transform.rotated(by: run.rotateDeg * Double.pi / 180)
+                    }
+                    body.addPath(
+                        builder.path(file: bodyFile, scalar: scalar, sizePx: sheet.body.sizePx),
+                        transform: transform
+                    )
+                    x += builder.metrics(file: bodyFile, scalar: scalar, sizePx: sheet.body.sizePx).advance
+                }
+            }
+            return PlateScene(
+                key: key, startedAtMs: now, anchorMs: anchor, isDropLine: isDropLine,
+                titleGlyphs: placedGlyphs(
+                    sheet.title.layout.glyphs,
+                    file: builder.fontFile(sheet.title.direction.font, sheet.title.direction.weight)
+                ),
+                titleDirection: sheet.title.direction,
+                focusBounds: sheet.body.bounds,
+                artistGlyphs: placedGlyphs(sheet.artist.glyphs, file: secondaryFile),
+                rule: sheet.rule, ruleWithArtist: false,
+                note: sheet.note, noteText: RecognitionCopy.lyricsPlainSheet,
+                body: body
+            )
+        }
+
+        guard case .unsynced(let reason) = kind,
+              let nameplate = composeNameplate(
+                  track: idleTrack, faces: faces, viewportWidth: viewport.width,
+                  area: area, measureFor: measureFor
+              )
+        else { return nil }
+        return PlateScene(
+            key: key, startedAtMs: now, anchorMs: anchor, isDropLine: isDropLine,
+            titleGlyphs: placedGlyphs(
+                nameplate.title.layout.glyphs,
+                file: builder.fontFile(nameplate.title.direction.font, nameplate.title.direction.weight)
+            ),
+            titleDirection: nameplate.title.direction,
+            focusBounds: nameplate.title.layout.bounds,
+            artistGlyphs: placedGlyphs(nameplate.artist.glyphs, file: secondaryFile),
+            rule: nameplate.artist.glyphs.isEmpty ? nil : nameplate.artist.rule,
+            ruleWithArtist: true,
+            note: nameplate.note, noteText: unsyncedNote(reason),
+            body: nil
+        )
+    }
+
+    // MARK: - Glyph drawing
+
+    private func drawGlyphs(
+        _ glyphs: [DrawGlyph],
+        in context: inout GraphicsContext,
+        color: Color,
+        input: (DrawGlyph) -> MotionInput
+    ) {
+        for glyph in glyphs {
+            let transform = Motion.glyphTransform(input(glyph))
+            if transform.opacity <= 0 { continue }
+            var c = context
+            c.opacity = transform.opacity
+            drawOne(glyph, in: &c, color: color, transform: transform)
+        }
+    }
+
+    private func drawOne(_ glyph: DrawGlyph, in context: inout GraphicsContext, color: Color, transform: GlyphTransform) {
+        var c = context
+        c.translateBy(x: glyph.x + transform.dx, y: glyph.y + transform.dy)
+        if glyph.rotateDeg != 0 {
+            c.rotate(by: .degrees(glyph.rotateDeg))
+        }
+        if transform.rotateDeg != 0 {
+            c.translateBy(x: glyph.pivot.x, y: glyph.pivot.y)
+            c.rotate(by: .degrees(transform.rotateDeg))
+            c.translateBy(x: -glyph.pivot.x, y: -glyph.pivot.y)
+        }
+        if transform.scale != 1 {
+            c.translateBy(x: glyph.pivot.x, y: glyph.pivot.y)
+            c.scaleBy(x: transform.scale, y: transform.scale)
+            c.translateBy(x: -glyph.pivot.x, y: -glyph.pivot.y)
+        }
+        c.fill(glyph.path, with: .color(color))
+    }
+
+    private func color(_ hex: String) -> Color {
+        guard let rgb = hexToRgb01(hex) else { return .white }
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+}

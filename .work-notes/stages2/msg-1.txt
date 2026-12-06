@@ -1,0 +1,33 @@
+Import the Expo branch feat/auto-follow-sync: follow song changes, transient controls
+
+Source: the Expo repository's working tree on feat/auto-follow-sync
+(2026-12-02; the branch has no commits of its own yet, the work is
+uncommitted there), design spec section 10.
+
+- SongFollow.swift (songFollow.ts): when to ask ShazamKit again. Sure
+  reasons as before; guesses (a short gap, a gap after the lyrics, a
+  sustained change of the sound, sound going on past the outro),
+  rate-limited per song. The Swift app's button-less retry stays as one
+  more sure reason (unconfirmedRetry); without it the follower is the
+  Expo one.
+- SongShift.swift (songShift.ts): the shift watch on band balance and
+  level.
+- LineScheduler.swift: lastLineTailMs / isPastLastLine.
+- TransientControls.swift (useTransientControls.ts): controls hidden at
+  rest, up on a tap, away 5 s after the last touch, pinned while the
+  settings sheet is open. A value with a deadline instead of React
+  timers.
+- StageModel drives every attempt through the follower; StageView shows
+  the controls only after a tap; the settings sheet's development block
+  names the last cue.
+- Mid-song sync (spec 10.3) needed no port: the ear already reads
+  predictedCurrentMatchOffset and the position is anchor + elapsed. The
+  Expo "re-sync" button has no counterpart (no recognize button here);
+  a guess that returns the same song re-anchors, as in Expo.
+- Tests from the Expo __tests__: SongFollowTests, SongShiftTests,
+  AutoRecognitionExpoTests, TransientControlsTests,
+  LineSchedulerExpoTests, LyricClockExpoTests.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

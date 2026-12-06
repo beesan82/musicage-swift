@@ -1,16 +1,26 @@
 import Foundation
 
 // Port of the formulas of src/typesetting/bandMeter.ts (Expo repo; the
-// BandMeter.tsx component is not ported): the band meter, the stage's answer
-// to the music when it has no lyrics to follow. A row of thin printed rules
-// at the foot of the print area, each standing a little taller as the band
-// it listens to rises. The band readings go through the visualizer's reach
-// mapping (vizReading at VIZ_GAIN) before a first-order follower, so nothing
-// jumps; the brightness never moves at all, the height is capped, and so is
-// how far a rule can travel in one frame. In silence the row lies at its
-// base. The row is the `bars` pattern; `bars-bold`, the lyric sheet's
-// pattern, is the same row with more rules, a peak tick over each rule, and
-// on a kick the low third's ticks lit in the accent.
+// BandMeter.tsx component's frame and drawing are PatternRunner's in
+// PatternScene.swift): the band meter, the stage's answer to the music when
+// it has no lyrics to follow. A row of thin printed rules at the foot of the
+// print area, each standing a little taller as the band it listens to rises.
+// The band readings go through the visualizer's reach mapping (vizReading at
+// VIZ_GAIN) before a first-order follower, so nothing jumps; the brightness
+// never moves at all, the height is capped, and so is how far a rule can
+// travel in one frame. In silence the row lies at its base. The row is the
+// `bars` pattern; `bars-bold`, the lyric sheet's pattern, is the same row
+// with more rules, a peak tick over each rule, and on a kick the low third's
+// ticks lit in the accent.
+//
+// Build 15b step 2 (Expo 35e31dd / 2b9a2cb, design spec §9.1 "罫バー強化版の
+// 仕上げ"): a tick holds where its rule pushed it for METER_PEAK_HOLD_MS
+// before it falls, and it is a cap wider than its rule (METER_PEAK_OVERHANG
+// each side), so `bars-bold` is told from `bars` on the device.
+//
+// The nameplate (Expo b537212, design spec §9.6, 2026-12-05) draws the same
+// rows at the `plate` presence (meterLook): a taller band, thicker rules, a
+// darker ink. What moves is still the height alone, by the same follower.
 
 public enum MeterConstants {
     /// METER_RULE_COUNT: rules across the row.
@@ -32,6 +42,12 @@ public enum MeterConstants {
     /// METER_PEAK_FALL_MS: a peak tick falls the rule's full reach in this
     /// long, ms.
     public static let peakFallMs: Double = 600
+    /// METER_PEAK_HOLD_MS: a peak tick stays where its rule pushed it this
+    /// long before it starts to fall, ms.
+    public static let peakHoldMs: Double = 300
+    /// METER_PEAK_OVERHANG: a peak tick reaches this far past its rule on
+    /// each side, px: a cap, not the rule's own tip.
+    public static let peakOverhang: Double = 1
     /// METER_KICK_SIDE: the share of the row from the left (the low end)
     /// whose ticks a kick lights.
     public static let kickSide: Double = 1.0 / 3.0
@@ -49,6 +65,15 @@ public enum MeterConstants {
     /// METER_FRAME_STEP_PX: the most a rule can move in one frame at 60 fps,
     /// px: the follower's step over a full-travel change.
     public static let frameStepPx: Double = (36.0 - 3.0) * (1 - exp(-(1000.0 / 60.0) / 120.0))
+    /// PLATE_METER_MAX_HEIGHT: the band's height on the nameplate, px (the
+    /// rules travel 53 px instead of 33). Not taller, so that on a 390 × 844
+    /// screen the title's room still takes 17 glyphs a column at s.
+    public static let plateMaxHeight: Double = 56
+    /// PLATE_METER_RULE_WIDTH: width of one `bars` rule on the nameplate, px.
+    public static let plateRuleWidth: Double = 4
+    /// PLATE_METER_PEAK_HEIGHT: height of a `bars-bold` peak tick on the
+    /// nameplate, px.
+    public static let platePeakHeight: Double = 3
 }
 
 private func clamp01(_ v: Double) -> Double {
@@ -101,17 +126,20 @@ public func meterShape(index: Int, count: Int) -> Double {
     return MeterConstants.shapeMin + (1 - MeterConstants.shapeMin) * frac
 }
 
-/// A rule's height for a band reading 0..1 and its shape factor.
-public func meterRuleHeight(value: Double, shape: Double) -> Double {
+/// A rule's height for a band reading 0..1 and its shape factor, in a band
+/// `maxHeight` tall.
+public func meterRuleHeight(value: Double, shape: Double, maxHeight: Double = MeterConstants.maxHeight) -> Double {
     MeterConstants.baseHeight
-        + (MeterConstants.maxHeight - MeterConstants.baseHeight) * clamp01(value) * shape
+        + (maxHeight - MeterConstants.baseHeight) * clamp01(value) * shape
 }
 
 /// Left edge of rule `index` in a row starting at `x` and `width` wide,
-/// rules evenly spaced edge to edge.
-public func meterRuleX(index: Int, count: Int, x: Double, width: Double) -> Double {
+/// rules (`ruleWidth` wide) evenly spaced edge to edge.
+public func meterRuleX(
+    index: Int, count: Int, x: Double, width: Double, ruleWidth: Double = MeterConstants.ruleWidth
+) -> Double {
     if count <= 1 { return x }
-    return x + ((width - MeterConstants.ruleWidth) * Double(index)) / Double(count - 1)
+    return x + ((width - ruleWidth) * Double(index)) / Double(count - 1)
 }
 
 /// One frame of a `bars-bold` peak (in the rule's reach, value × shape,
@@ -126,13 +154,121 @@ public func meterPeakFollow(peak: Double, value: Double, dtMs: Double) -> Double
     return v > fallen ? v : fallen
 }
 
+/// How long a peak has stood over its rule after this frame, ms: 0 while
+/// the rule is at it (or pushing it up), else the time since. Kept from
+/// growing past the hold by more than one capped frame, so a fallen peak's
+/// count stops changing.
+public func meterPeakHeld(heldMs: Double, peak: Double, value: Double, dtMs: Double) -> Double {
+    if clamp01(value) >= clamp01(peak) { return 0 }
+    let dt = cappedDt(dtMs)
+    let held = (heldMs > 0 ? heldMs : 0) + dt
+    let most = MeterConstants.peakHoldMs + MeterConstants.maxDtMs
+    return held > most ? most : held
+}
+
+/// The part of this frame a peak spends falling: nothing while it is held
+/// (`heldMs` after the frame, meterPeakHeld, within `holdMs`), then the time
+/// past the hold, at most the frame (capped).
+public func meterPeakFallDt(heldMs: Double, dtMs: Double, holdMs: Double = MeterConstants.peakHoldMs) -> Double {
+    let dt = cappedDt(dtMs)
+    let over = heldMs - (holdMs > 0 ? holdMs : 0)
+    if !(over > 0) { return 0 }
+    return over < dt ? over : dt
+}
+
+/// One frame of every `bars-bold` peak. `previous` is the row's table:
+/// `count` peaks (each in its rule's reach, 0..1) and then `count` held
+/// times (meterPeakHeld). A peak jumps up with its rule, holds
+/// METER_PEAK_HOLD_MS where it was left, then falls (meterPeakFollow).
+/// Returns the new table, or nil when no entry changed.
+public func meterPeaksFrame(
+    _ previous: [Double],
+    count: Int,
+    low: Double,
+    mid: Double,
+    high: Double,
+    shapes: [Double],
+    dtMs: Double,
+    holdMs: Double = MeterConstants.peakHoldMs
+) -> [Double]? {
+    let n = max(0, count)
+    var next = [Double](repeating: 0, count: n * 2)
+    var changed = previous.count != n * 2
+    for i in 0..<n {
+        let p = n <= 1 ? 0 : Double(i) / Double(n - 1)
+        let reach = meterBandAt(p, low: low, mid: mid, high: high) * (i < shapes.count ? shapes[i] : 1)
+        let peak0 = i < previous.count ? previous[i] : 0
+        let held0 = n + i < previous.count ? previous[n + i] : 0
+        let held = meterPeakHeld(heldMs: held0, peak: peak0, value: reach, dtMs: dtMs)
+        let peak = meterPeakFollow(
+            peak: peak0, value: reach, dtMs: meterPeakFallDt(heldMs: held, dtMs: dtMs, holdMs: holdMs)
+        )
+        next[i] = peak
+        next[n + i] = held
+        // `!=` is true for a NaN entry too, as `!==` is in the original.
+        if !(peak == peak0) || !(held == held0) { changed = true }
+    }
+    return changed ? next : nil
+}
+
+/// A peak tick's width over a rule `ruleWidth` wide, px.
+public func meterPeakWidth(_ ruleWidth: Double = MeterConstants.ruleWidth) -> Double {
+    ruleWidth + MeterConstants.peakOverhang * 2
+}
+
+/// A peak tick's left edge over the rule at `ruleX`: centred on the rule,
+/// and kept inside the row (`x` … `x + width`) at its two ends.
+public func meterPeakX(ruleX: Double, x: Double, width: Double, ruleWidth: Double = MeterConstants.ruleWidth) -> Double {
+    let left = ruleX - MeterConstants.peakOverhang
+    let most = x + width - meterPeakWidth(ruleWidth)
+    if left < x || most < x { return x }
+    return left > most ? most : left
+}
+
+/// How far a tick stands clear of its rule after the band's reach steps
+/// down from `from` to `to` (0..1), frame by frame at `frameMs`, in a band
+/// whose travel is `travelPx`: the widest gap between the peak and the
+/// rule's top, px, and for how long the gap is at least `visiblePx`, ms.
+/// With `holdMs` 0 (the tick as first built) a step of a fifth of the travel
+/// or less gives no gap at all.
+public func meterPeakClearance(
+    from: Double,
+    to: Double,
+    holdMs: Double = MeterConstants.peakHoldMs,
+    travelPx: Double = MeterConstants.maxHeight - MeterConstants.baseHeight,
+    visiblePx: Double = 3,
+    frameMs: Double = 1000.0 / 60.0
+) -> (maxGapPx: Double, visibleMs: Double) {
+    var rule = clamp01(from)
+    var table = [rule, 0]
+    var maxGapPx = 0.0
+    var visibleMs = 0.0
+    var t = 0.0
+    while t < 2000 {
+        rule = meterFollow(current: rule, target: to, dtMs: frameMs)
+        table = meterPeaksFrame(
+            table, count: 1, low: rule, mid: rule, high: rule, shapes: [1], dtMs: frameMs, holdMs: holdMs
+        ) ?? table
+        let gap = (table[0] - rule) * travelPx
+        if gap > maxGapPx { maxGapPx = gap }
+        if gap >= visiblePx { visibleMs += frameMs }
+        t += frameMs
+    }
+    return (maxGapPx, visibleMs)
+}
+
 /// The top of a peak tick for a peak 0..1: just over the reach it marks,
-/// never above the band (baseline − METER_MAX_HEIGHT).
-public func meterPeakTop(peak: Double, baseline: Double) -> Double {
+/// never above the band (baseline − maxHeight).
+public func meterPeakTop(
+    peak: Double,
+    baseline: Double,
+    maxHeight: Double = MeterConstants.maxHeight,
+    peakHeight: Double = MeterConstants.peakHeight
+) -> Double {
     let reach = MeterConstants.baseHeight
-        + (MeterConstants.maxHeight - MeterConstants.baseHeight) * clamp01(peak)
-    let top = baseline - reach - MeterConstants.peakGap - MeterConstants.peakHeight
-    let highest = baseline - MeterConstants.maxHeight
+        + (maxHeight - MeterConstants.baseHeight) * clamp01(peak)
+    let top = baseline - reach - MeterConstants.peakGap - peakHeight
+    let highest = baseline - maxHeight
     return top < highest ? highest : top
 }
 
@@ -163,21 +299,65 @@ public func meterRuleCount(_ variant: MeterVariant) -> Int {
     variant == .barsBold ? MeterConstants.boldRuleCount : MeterConstants.ruleCount
 }
 
+/// How a row is drawn: the band's height, the rules' width, the ticks'
+/// height, the one opacity. (MeterLook.)
+public struct MeterLook: Equatable, Sendable {
+    public var maxHeight: Double
+    public var ruleWidth: Double
+    public var peakHeight: Double
+    public var opacity: Double
+
+    public init(maxHeight: Double, ruleWidth: Double, peakHeight: Double, opacity: Double) {
+        self.maxHeight = maxHeight
+        self.ruleWidth = ruleWidth
+        self.peakHeight = peakHeight
+        self.opacity = opacity
+    }
+}
+
+/// The row's look at a presence. `standard` is the row as it always was. On
+/// the nameplate (`plate`) the band is PLATE_METER_MAX_HEIGHT tall and the
+/// ink PLATE_FOOT_OPACITY_MAX; `bars` has rules twice as wide, `bars-bold`
+/// keeps its 48 rules at 2 px (48 wider ones would pass the nameplate's
+/// light cap on the smallest screen) and gets a taller tick.
+public func meterLook(_ variant: MeterVariant, _ presence: VisualizerPresence = .standard) -> MeterLook {
+    if presence != .plate {
+        return MeterLook(
+            maxHeight: MeterConstants.maxHeight,
+            ruleWidth: MeterConstants.ruleWidth,
+            peakHeight: MeterConstants.peakHeight,
+            opacity: MeterConstants.opacity
+        )
+    }
+    return MeterLook(
+        maxHeight: MeterConstants.plateMaxHeight,
+        ruleWidth: variant == .barsBold ? MeterConstants.ruleWidth : MeterConstants.plateRuleWidth,
+        peakHeight: MeterConstants.platePeakHeight,
+        opacity: VizDiscipline.plateFootOpacityMax
+    )
+}
+
+/// The height of the band a foot pattern draws in at a presence, px.
+public func footBandHeight(_ presence: VisualizerPresence = .standard) -> Double {
+    presence == .plate ? MeterConstants.plateMaxHeight : MeterConstants.maxHeight
+}
+
 /// The row's worst case (Discipline.swift): every rule at full reach, every
 /// tick drawn; a kick lights the low side's ticks, accent at the rules'
 /// opacity. `bars` never flashes.
-public func meterBudget(_ variant: MeterVariant) -> VisualizerBudget {
+public func meterBudget(_ variant: MeterVariant, _ presence: VisualizerPresence = .standard) -> VisualizerBudget {
+    let look = meterLook(variant, presence)
     let count = meterRuleCount(variant)
-    let rules = Double(count) * MeterConstants.ruleWidth * MeterConstants.maxHeight * MeterConstants.opacity
+    let rules = Double(count) * look.ruleWidth * look.maxHeight * look.opacity
     if variant == .bars {
         return VisualizerBudget(steadyInk: rules, flashArea: 0, flashInk: 0)
     }
-    let tick = MeterConstants.ruleWidth * MeterConstants.peakHeight
+    let tick = meterPeakWidth(look.ruleWidth) * look.peakHeight
     var lit = 0
     for i in 0..<count where meterKickSide(index: i, count: count) { lit += 1 }
     return VisualizerBudget(
-        steadyInk: rules + Double(count) * tick * MeterConstants.opacity,
+        steadyInk: rules + Double(count) * tick * look.opacity,
         flashArea: Double(lit) * tick,
-        flashInk: Double(lit) * tick * MeterConstants.opacity
+        flashInk: Double(lit) * tick * look.opacity
     )
 }

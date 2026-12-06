@@ -1,0 +1,16 @@
+Watch complication: a launcher for the watch face
+
+The Modular face could not offer MUSICAGE because the watch app had no
+complication at all. This adds a WidgetKit widget that only shows the
+name; a tap opens the watch app (WidgetKit's default, no link).
+
+- accessoryCircular: a serif "M" on the accessory backdrop
+- accessoryRectangular: the letterspaced wordmark over a short rule
+- accessoryInline: the word alone
+- one static entry, timeline policy .never
+- no song state, no lyrics, no App Group; the face tints it
+
+Info.plist carries only the NSExtension dictionary. Not compiled here
+(no Swift on this VM); the target comes in the next commit.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

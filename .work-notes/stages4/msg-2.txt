@@ -1,0 +1,24 @@
+Watch: close the mic when the app is no longer in front
+
+Owner's report (build 6): after the Digital Crown took the watch back
+to its face, the orange microphone indicator stayed on.
+
+- The view reports every scene phase (setPresence) instead of acting on
+  .active and .background only; the ear asks ListenPresenceGate and
+  runs the one timer the 5 s grace needs. An app that is merely
+  inactive no longer keeps the session open without limit.
+- onAppear opens the microphone only when the scene is active (it used
+  to open it for .inactive too).
+- run(): if the session was closed while prepare() was awaited, stop
+  there. Reading `results` after that started the recording on a
+  session nobody held, which nothing could cancel. The in-loop guard
+  cancels the session as well before it returns.
+- beginSession() checks the gate itself, whatever asked.
+
+The held song and its lyric position still run on the clock while the
+session is closed, and the first match of the next session re-anchors.
+The phone is not touched.
+
+Not compiled here (no Swift/Xcode on this machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

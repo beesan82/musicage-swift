@@ -1,0 +1,13 @@
+Restore the indentation of LrclibClient.swift
+
+An earlier edit left the whole file flush left and dropped spaces in
+places such as `kind:.network`, `case.notFound` and `{ return nil}`.
+This puts back four-space indentation and the usual spacing.
+
+Whitespace only: no line is added, removed, joined or split, and
+`git diff -w` on this commit is empty. Statements, identifiers, string
+literals, numbers and comment wording are as they were. Two comments
+get their spacing back along with the code: "404 is .notFound" and the
+continuation lines of the list above pickSearchCandidate.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

@@ -1,0 +1,3 @@
+WATCH.md: the complication shows the title and the lyric line
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

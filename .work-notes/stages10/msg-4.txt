@@ -1,0 +1,11 @@
+Complication: show the title and the current lyric line
+
+Rectangular: the title, small, over the line being sung; the title
+alone for a song without timed lines; the launcher mark when nothing is
+playing. Inline: the title, or MUSICAGE. Circular: unchanged.
+
+The provider builds the timeline from the App Group snapshot with
+complicationPlan (one dated entry per line). Reload policy is .never
+when the rest of the song fits, .after when the timeline was cut short.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

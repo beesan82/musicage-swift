@@ -36,12 +36,15 @@ final class PatternsTests: XCTestCase {
     private let allDrawable: (VisualizerKey) -> Bool = { _ in true }
 
     func testEightKeysBarsFirstFootAndBack() {
+        // Rewritten for build 15b step 2 (Expo 35e31dd): `tatewaku` stands
+        // where `curtain` stood.
         XCTAssertEqual(
             VisualizerKey.allCases.map(\.rawValue),
-            ["bars", "bars-bold", "wave", "ripple", "stipple", "curtain", "ring", "landscape"]
+            ["bars", "bars-bold", "wave", "ripple", "stipple", "tatewaku", "ring", "landscape"]
         )
         XCTAssertEqual(VisualizerPatterns.defaultPattern, .bars)
         XCTAssertEqual(VisualizerKey.allCases.filter { $0.place == .foot }, [.bars, .barsBold, .wave])
+        XCTAssertEqual(VisualizerKey.tatewaku.place, .back)
     }
 
     func testIsVisualizerKey() {
@@ -52,6 +55,9 @@ final class PatternsTests: XCTestCase {
             XCTAssertFalse(VisualizerKey.isVisualizerKey(value))
         }
         XCTAssertFalse(VisualizerKey.isVisualizerKey(nil))
+        // `curtain` was shelved (build 15b step 2): no key any more, so a
+        // stored one is dropped.
+        XCTAssertFalse(VisualizerKey.isVisualizerKey("curtain"))
     }
 
     func testClockAlwaysBars() {
@@ -62,7 +68,7 @@ final class PatternsTests: XCTestCase {
     }
 
     func testNameplateAndSyncedUseSongPattern() {
-        for stage in [VisualizerStage.nameplate, .synced] {
+        for stage in [VisualizerStage.nameplate, .synced, .interlude] {
             XCTAssertEqual(stagePatternKey(stage: stage, songPattern: nil), .bars)
             for key in VisualizerKey.allCases {
                 XCTAssertEqual(stagePatternKey(stage: stage, songPattern: key), key)
@@ -118,6 +124,152 @@ final class PatternsTests: XCTestCase {
                 XCTAssertEqual(planStageVisualizer(stage: stage, songPattern: key, drawable: onlyBars).key, .bars)
             }
         }
+    }
+
+    // MARK: the registry (15a: bars, bars-bold; 15b: wave, ripple, landscape, then ring, tatewaku)
+
+    func testEveryPatternButStippleHasARenderer() {
+        // Rewritten for build 15b step 2: only `stipple` is left to fall back.
+        for key in [VisualizerKey.bars, .barsBold, .wave, .ripple, .tatewaku, .ring, .landscape] {
+            XCTAssertTrue(PatternRegistry.isDrawable(key))
+            XCTAssertEqual(PatternRegistry.rendererKey(key), key)
+        }
+        XCTAssertFalse(PatternRegistry.isDrawable(.stipple))
+        XCTAssertEqual(PatternRegistry.rendererKey(.stipple), .bars)
+        XCTAssertEqual(Set(PatternRegistry.renderers.keys), Set(VisualizerKey.allCases.filter { $0 != .stipple }))
+    }
+
+    func testWithTheRealRegistryWhatEachStageDrawsToday() {
+        let drawn: (VisualizerStage, VisualizerKey?) -> VisualizerKey = { stage, song in
+            planStageVisualizer(stage: stage, songPattern: song, drawable: PatternRegistry.isDrawable).key
+        }
+        XCTAssertEqual(drawn(.clock, .barsBold), .bars)
+        XCTAssertEqual(drawn(.clock, .landscape), .bars)
+        XCTAssertEqual(drawn(.nameplate, .barsBold), .barsBold)
+        XCTAssertEqual(drawn(.nameplate, .ripple), .ripple)
+        XCTAssertEqual(drawn(.nameplate, .tatewaku), .tatewaku)
+        XCTAssertEqual(drawn(.nameplate, .ring), .ring)
+        XCTAssertEqual(drawn(.sheet, .ripple), .barsBold)
+        XCTAssertEqual(drawn(.sheet, .ring), .barsBold)
+        XCTAssertEqual(drawn(.synced, .landscape), .landscape)
+        XCTAssertEqual(drawn(.synced, .wave), .wave)
+        XCTAssertEqual(drawn(.synced, .ring), .ring)
+        XCTAssertEqual(drawn(.synced, .tatewaku), .tatewaku)
+        XCTAssertEqual(drawn(.synced, .stipple), .bars)
+        XCTAssertEqual(drawn(.synced, nil), .bars)
+        XCTAssertEqual(drawn(.interlude, .ripple), .ripple)
+        XCTAssertEqual(drawn(.interlude, .tatewaku), .tatewaku)
+    }
+
+    // MARK: the nameplate's stronger stage (design spec §9.6, Expo b537212)
+
+    private func only(_ keys: [VisualizerKey]) -> (VisualizerKey) -> Bool {
+        { keys.contains($0) }
+    }
+
+    func testTheNameplateDrawsAtThePlatePresenceEveryOtherStageAtStandard() {
+        let songs: [VisualizerKey?] = [nil] + VisualizerKey.allCases.map { $0 as VisualizerKey? }
+        for stage in VisualizerStage.allCases {
+            for song in songs {
+                let expected: VisualizerPresence = stage == .nameplate ? .plate : .standard
+                XCTAssertEqual(planStageVisualizer(stage: stage, songPattern: song, drawable: allDrawable).presence, expected)
+                XCTAssertEqual(planStageVisualizer(stage: stage, songPattern: song, drawable: PatternRegistry.isDrawable).presence, expected)
+            }
+        }
+    }
+
+    func testTheStandInLeftIsStippleToBarsBold() {
+        XCTAssertEqual(VisualizerPatterns.nameplateStandIn, [.stipple: .barsBold])
+        for (key, standIn) in VisualizerPatterns.nameplateStandIn {
+            XCTAssertNotEqual(standIn, key)
+            XCTAssertNotEqual(standIn, VisualizerPatterns.defaultPattern)
+            // A stand-in is not itself stood in for (no chains).
+            XCTAssertNil(VisualizerPatterns.nameplateStandIn[standIn])
+        }
+    }
+
+    func testOnTheNameplateAPatternWithoutARendererIsDrawnAsItsStandIn() {
+        let today = only([.bars, .barsBold, .wave, .ripple, .tatewaku, .ring, .landscape])
+        let plan = planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: today)
+        XCTAssertEqual(plan.requested, .stipple)
+        XCTAssertEqual(plan.key, .barsBold)
+        XCTAssertEqual(plan.place, .foot)
+        // Not dimmed, nothing cut away, like any pattern there.
+        XCTAssertEqual(plan.opacityScale, 1)
+        XCTAssertFalse(plan.clearsLine)
+    }
+
+    func testAPatternWithItsOwnRendererIsDrawnAsItself() {
+        for key in VisualizerKey.allCases {
+            XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: key, drawable: allDrawable).key, key)
+        }
+        XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: only([.bars, .barsBold, .stipple])).key, .stipple)
+        // `ring` and `tatewaku` have no stand-in any more.
+        XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: .ring, drawable: only([.bars, .ripple])).key, .bars)
+        XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: .tatewaku, drawable: only([.bars, .wave])).key, .bars)
+    }
+
+    func testAStandInWithoutARendererEitherFallsBackToBars() {
+        XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: only([.bars])).key, .bars)
+        XCTAssertEqual(planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: only([.bars, .ripple])).key, .bars)
+    }
+
+    func testTheOtherStagesKeepThePlainFallback() {
+        let today = only([.bars, .barsBold, .wave, .ripple, .tatewaku, .ring, .landscape])
+        for stage in [VisualizerStage.synced, .interlude] {
+            XCTAssertEqual(planStageVisualizer(stage: stage, songPattern: .stipple, drawable: today).key, .bars)
+        }
+        XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: today))
+    }
+
+    func testWithTodaysRegistryEveryPatternShowsOnTheNameplateAsOneOfTheSevenDrawn() {
+        let drawn = VisualizerKey.allCases.map {
+            planStageVisualizer(stage: .nameplate, songPattern: $0, drawable: PatternRegistry.isDrawable).key
+        }
+        for key in drawn { XCTAssertTrue(PatternRegistry.isDrawable(key)) }
+        XCTAssertEqual(drawn.filter { $0 == .bars }.count, 1)
+        XCTAssertEqual(Set(drawn), Set([.bars, .barsBold, .wave, .ripple, .tatewaku, .ring, .landscape]))
+    }
+
+    // MARK: the synced song between its lines (§9.4 decision 5, Expo da8a87c)
+
+    func testBetweenLinesTheSongsPatternStays() {
+        XCTAssertEqual(stagePatternKey(stage: .interlude, songPattern: nil), .bars)
+        for key in VisualizerKey.allCases {
+            XCTAssertEqual(stagePatternKey(stage: .interlude, songPattern: key), key)
+        }
+    }
+
+    func testBetweenLinesABackPatternKeepsTheSyncedDimmingAndCutOut() {
+        for key in VisualizerKey.allCases {
+            let plan = planStageVisualizer(stage: .interlude, songPattern: key, drawable: allDrawable)
+            XCTAssertEqual(plan.key, key)
+            if key.place == .back {
+                XCTAssertEqual(plan.place, .back)
+                XCTAssertEqual(plan.opacityScale, 0.6)
+                XCTAssertTrue(plan.clearsLine)
+            } else {
+                XCTAssertEqual(plan.place, .foot)
+                XCTAssertEqual(plan.opacityScale, 1)
+                XCTAssertFalse(plan.clearsLine)
+            }
+        }
+    }
+
+    func testTheClockFillsTheEmptyPrintAreaUnderAFootPatternOnly() {
+        XCTAssertTrue(interludeShowsClock(songPattern: nil, drawable: allDrawable))
+        XCTAssertTrue(interludeShowsClock(songPattern: .bars, drawable: allDrawable))
+        XCTAssertTrue(interludeShowsClock(songPattern: .barsBold, drawable: allDrawable))
+        XCTAssertTrue(interludeShowsClock(songPattern: .wave, drawable: allDrawable))
+        for key in [VisualizerKey.ripple, .stipple, .tatewaku, .ring, .landscape] {
+            XCTAssertFalse(interludeShowsClock(songPattern: key, drawable: allDrawable))
+        }
+        // A back pattern not drawn yet is drawn as `bars`, a foot pattern:
+        // the clock shows.
+        XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: { $0 == .bars }))
+        XCTAssertFalse(interludeShowsClock(songPattern: .ring, drawable: PatternRegistry.isDrawable))
+        XCTAssertFalse(interludeShowsClock(songPattern: .tatewaku, drawable: PatternRegistry.isDrawable))
+        XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: PatternRegistry.isDrawable))
     }
 
     func testLineClearance() {

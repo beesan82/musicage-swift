@@ -1,0 +1,7 @@
+SPIKE.md 8.10: the typography rows after BRIEF5
+
+The surge colours, the glyph drawing and the beat-head glow are now
+ported; the nameplate row notes that the title's glow is wired but has
+nothing to light.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

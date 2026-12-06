@@ -1,0 +1,26 @@
+Inventory against the Expo app (SPIKE.md 8.10) and port what the notes specify
+
+The Expo repository could not be read from the implementing session, so
+the inventory compares the 2026-12-01 port-study notes with the Swift
+code; feat/auto-follow-sync is unverified.
+
+Ported from the notes' constants:
+- Reduced motion: lamp held at 0.3, followers immediate, no drop dip,
+  no glow, no burn-in drift.
+- Texture time wraps hourly.
+- Grounding shadow under the line on stage.
+- Context lines: previous line flush right, both kept in the print area.
+- Burn-in drift also moves the wordmark, controls and overlays.
+- Mic failure releases the idle timer and resets the beat state; the
+  start-failure copy matches the Expo ear.
+- Immediate scheduler tick after an attempt ends.
+- Watch keeps LRCLIB answers per track (LyricsCache).
+- validateSongDirection no longer traps on a direction without lines.
+- Tests: StageDisplayTests, ContextLineShiftTests,
+  ValidateDirectionEmptyTests.
+
+Docs: SPIKE.md 8.10, WATCH.md.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

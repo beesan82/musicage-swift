@@ -1,0 +1,17 @@
+Follow lyrics on one sleep-counting clock, computed at display time
+
+The watch's line stopped advancing mid-song: positions were anchored on
+ProcessInfo.systemUptime, which stops while the device sleeps, and the
+standalone ear never re-anchored after its first match.
+
+- All stamps (anchors, scheduler now, matched-at, ear frames) are on
+  MonotonicClock; EarListener rebases the tap's host time onto it.
+- The watch computes the lyric window from the anchor and the clock each
+  time the face is drawn (LyricFollowSession); no ticker accumulates.
+- The watch session stays in continuous mode and later matches go
+  through LyricFollower (re-anchor at 1 s or more, replace on a new track).
+- Tests: LyricFollowSessionTests, MonotonicClockRebaseTests.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

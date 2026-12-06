@@ -181,15 +181,26 @@ final class SelectPatternTests: XCTestCase {
         XCTAssertEqual(patternCandidates(quantize(fastLoudSteady)), [.landscape])
         XCTAssertEqual(patternCandidates(quantize(lowSteady)), [.ripple, .barsBold])
         XCTAssertEqual(patternCandidates(quantize(bright)), [.stipple, .ring])
-        XCTAssertEqual(patternCandidates(quantize(loose)), [.wave, .curtain])
+        // Rewritten for build 15b step 2 (Expo 35e31dd): `tatewaku` in
+        // `curtain`'s place (rules version 3).
+        XCTAssertEqual(patternCandidates(quantize(loose)), [.wave, .tatewaku])
         XCTAssertEqual(patternCandidates(quantize(plain)), [.ring, .barsBold, .bars])
     }
 
-    func testSlowQuietSteadyGetsCurtainRow() {
+    func testSlowQuietSteadyGetsTatewakuRow() {
         var steadySlow = slowQuiet
         steadySlow.bpmSpread = 0.01
         steadySlow.confidence = 0.8
-        XCTAssertEqual(patternCandidates(quantize(steadySlow)), [.curtain, .wave])
+        XCTAssertEqual(patternCandidates(quantize(steadySlow)), [.tatewaku, .wave])
+    }
+
+    func testCurtainIsInNoRowRingAndTatewakuInTwoEach() {
+        func rowsWith(_ key: String) -> Int {
+            PatternTable.rows.filter { row in row.candidates.contains { $0.rawValue == key } }.count
+        }
+        XCTAssertEqual(rowsWith("curtain"), 0)
+        XCTAssertEqual(rowsWith("tatewaku"), 2)
+        XCTAssertEqual(rowsWith("ring"), 2)
     }
 
     // MARK: choosePattern

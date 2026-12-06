@@ -1,0 +1,10 @@
+Watch: write the complication snapshot and reload its timelines
+
+The standalone ear offers a snapshot of the followed song after every
+match, when the lyrics lookup lands, when the song's outro runs out and
+when the app comes back on screen. ComplicationSnapshot.needsWrite
+decides whether it is stored, and WidgetCenter reloads only after a
+write, so a line going by (or a match that moved nothing) costs no
+reload.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

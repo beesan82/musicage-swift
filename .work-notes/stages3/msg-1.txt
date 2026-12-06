@@ -1,0 +1,15 @@
+fix(recognition): keep a deviating frame out of the shift watch's reference
+
+SongShiftTests.testASustainedChangeOfTheLevelAloneIsReportedToo failed on
+Codemagic build #12: a 16 dB step of the level alone was never reported.
+The follower lags a change by seconds, and during that lag the new sound
+was still added to the reference, which pulled the reference toward it
+until the deviation topped out near 11 dB, under the 12 dB threshold.
+
+Port of the Expo fix (commit ca88797, src/recognition/songShift.ts): while
+the follower is not yet off the reference, the frame itself is compared
+with the reference, and a frame that is off it is not added. Thresholds
+(balance 6 dB, level 12 dB) and the 20 s of reference are unchanged, and
+no test expectation changes.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

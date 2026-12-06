@@ -1,0 +1,15 @@
+Stage draws the build 15b patterns, the cut-out and decision 5
+
+- StageRenderer: one PatternRunner per song (kept across the stage
+  kinds, as Expo's one StageVisualizer per song), the stage plan with the
+  nameplate's presence, the 1200 ms crossfade, the leaving pattern at
+  1 − share, and the line's holes cut out of a back pattern
+  (destinationOut layer with a blur). Between lines the song's pattern
+  stays and the clock fills the print area only under a foot pattern.
+- StageModel: what the renderer reads for this.
+- SPIKE.md: the 15b import noted.
+
+Unverified: no Swift toolchain on the VM; the app is built on Codemagic
+and the look and fps are checked on the device.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

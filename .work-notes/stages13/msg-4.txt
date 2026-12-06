@@ -1,0 +1,13 @@
+Line cut-out from Expo build 15b: soft edge, close then open (decision 6)
+
+- Cutout.swift: port of src/visualizer/cutout.ts (da8a87c). A back
+  pattern behind the synced line is cut away around the line with a
+  blurred edge (E3: clearance plus half the feather, blur sigma =
+  feather / 4); on a line change the leaving hole closes before the
+  arriving one opens (M3), never sliding. The hard fallback (E2/M1) is
+  kept for the device's fps decision (§9.5).
+- Tests: CutoutTests (cutout.test.ts).
+
+Unverified: no Swift toolchain on the VM; first run on Codemagic.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

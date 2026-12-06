@@ -276,8 +276,8 @@ Expo の src/visualizer と bandMeter.ts を MusicageCore へ移植した（Visu
 アプリへの組み込み：StageModel が曲の確定時に PatternBook（Documents の musicage-patterns.json、設定ファイルの隣）を引き、記憶が無ければ PatternObserver が拍のサンプルで曲を聞いて選び、結果をブックに覚える。StageRenderer は従来の簡易メーターを廃し、planStageVisualizer に従って全舞台（時計＝bars、名板＝曲のパターン、シート＝bars-bold、同期＝曲のパターン）にフルメーター（帯域フォロワー、bars-bold のピークティックとキックのアクセント点灯、パターン切替の 1200ms クロスフェード）を描く。設定シート開発用ブロックに patternReading の行も復活した。
 
 簡略化・未移植（正直な記録）：
-- 描画できるパターンは bars／bars-bold のみ。これは Expo 側の registry も現行ビルドでは同じ（wave／ripple／stipple／curtain／ring／landscape は選ばれても bars に落ちる）。背面パターンの 0.6 倍・行クリアランスは計画（plan）には入るが、描画対象が無いため実効していない。
-- メーターの帯域フォロワーは両バリアントで共有（Expo は BandMeter のマウントごと）。入力は StageModel の平滑済みエンベロープ（Expo は拍の共有値）。
+- ~~描画できるパターンは bars／bars-bold のみ。~~ BRIEF13（Expo 15b：da8a87c・b537212・35e31dd・2b9a2cb）で、wave・ripple・ring・立涌（tatewaku、curtain の代替。curtain はキーごと廃止、規則 v3）・landscape（稜線と岩まで）を移した。描画の中身は MusicageCore の `PatternScene.swift`（曲ごとの状態 PatternRunner と、描く図形の一覧）で、StageRenderer はそれを Canvas に描くだけ。stipple は Expo でも未実装なので bars に落ちる（名板では bars-bold）。背面パターンの 0.6 倍と行の切り抜き（決定6：縁ぼかし E3＋「閉じて開く」M3）、間奏・空行で曲のパターンを残す規則（決定5、`StageSourceKind.interlude`）、名板の存在感（帯 56px・濃く・太く）も入れた。15d の連動（surge の reach・キメ）は入れていない。詳細は `.work-notes/REPORT13.md`。
+- メーターの帯域フォロワーは両バリアントで共有（Expo は BandMeter のマウントごと）。入力は StageModel の平滑済みエンベロープ（Expo は拍の共有値）。BRIEF13 以降、メーターの状態も曲ごとの PatternRunner に入った（曲が替わると初期化）。
 - PatternBook は同期読み込みに変更（TS は Promise）。読み込み直後の LRU 順序は不定、保存はキーソートで決定的にした（パースは順序非依存なのでファイル互換は保たれる）。
 
 #### 次の確認

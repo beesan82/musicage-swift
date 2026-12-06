@@ -1,0 +1,32 @@
+diff --git a/App/MusicageSpike/Stage/StageModel.swift b/App/MusicageSpike/Stage/StageModel.swift
+index b3dfaa0..e6a9eb8 100644
+--- a/App/MusicageSpike/Stage/StageModel.swift
++++ b/App/MusicageSpike/Stage/StageModel.swift
+@@ -11,9 +11,15 @@ import UIKit
+ /// trigger, and the watch companion's now-playing (with the current lyric
+ /// line, which the spike never sent).
+ ///
+-/// Clocks: everything runs on ProcessInfo.systemUptime in ms — the same
+-/// clock EarMatch.matchedAtNativeMs is stamped on, and the ear frames'
+-/// hostTime is the same mach clock, so no conversion layer is needed.
++/// Clocks: everything runs on MonotonicClock (MusicageCore) in ms — the
++/// continuous monotonic clock, which keeps counting while the device
++/// sleeps. EarMatch.matchedAtNativeMs is stamped on it and the ear moves
++/// its frame stamps onto it (EarListener), so anchors, beat heads and
++/// the scheduler's "now" are all one basis. The song position is never
++/// accumulated tick by tick: every tick and every drawn frame computes it
++/// from the anchor and this clock, so a pause of any length (a stalled
++/// main thread, a backgrounded app, a slept device) lands on the right
++/// line when it ends.
+ @MainActor
+ @Observable
+ final class StageModel {
+@@ -108,7 +114,7 @@ final class StageModel {
+     @ObservationIgnored private var schedulerTask: Task<Void, Never>?
+
+     static func nowMs() -> Double {
+-        ProcessInfo.processInfo.systemUptime * 1_000
++        MonotonicClock.nowMs()
+     }
+
+     init(settingsModel: SettingsModel) {

@@ -1,0 +1,22 @@
+Visualizer rules from Expo build 15b: tatewaku for curtain, decision 5
+
+- VisualizerKey: `curtain` is gone, `tatewaku` (立涌) takes its place
+  (Expo 35e31dd; design spec §9.1 "縦罫のカーテンの見送り"). The pattern
+  table puts tatewaku in curtain's two rows and the rules version goes
+  2 → 3, so a stored curtain (or any v2 file) is dropped and the song is
+  observed again.
+- VisualizerStage.interlude and interludeShowsClock (§9.4 decision 5,
+  Expo da8a87c): between lines the song's pattern stays; a back pattern
+  keeps the synced dimming and cut-out, the clock shows only under a foot
+  pattern.
+- planStageVisualizer: the nameplate draws at the `plate` presence and a
+  pattern without a renderer as its stand-in (stipple → bars-bold; Expo
+  b537212).
+- Discipline: the presence type and the nameplate's caps. Follow.swift:
+  the visualizer's shared follow/kick helpers (src/visualizer/follow.ts).
+- Tests: SelectPattern/PatternStore rewritten for v3 as in Expo; new
+  VizFollowTests.
+
+Unverified: no Swift toolchain on the VM; first run on Codemagic.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

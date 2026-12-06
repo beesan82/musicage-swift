@@ -1,0 +1,16 @@
+Remove the recognize buttons: an open app listens and reads on its own
+
+- iPhone: no recognize button and no mic stop button. The mic starts with
+  the stage and when the app returns to the front; an unconfirmed room
+  with sound is retried after 5 s (AutoRecognitionTrigger's
+  retryUnconfirmedAfterMs; the Expo rule set stays the default). Status
+  and failure lines stay; a retry button appears only after a mic refusal
+  or start failure. The auto-recognition switch leaves the settings sheet.
+- Watch: no buttons. The ear listens while the app is on screen, retries
+  5 s after a session that ended on its own (autoListenWaitMs), closes
+  the session in the background and keeps following the held song.
+- Tests: AutoRecognitionRetryTests, AutoListenWaitTests.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

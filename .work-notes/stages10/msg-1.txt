@@ -1,0 +1,20 @@
+Core: complication snapshot, its store and the timeline rules
+
+The watch-face complication is going to show the title and the current
+lyric line. It is another process, so the watch app hands it a snapshot
+through the App Group's UserDefaults:
+
+- ComplicationSnapshot: title, artist, the timed lines, the song
+  position at the moment of saving and that moment's wall-clock time,
+  and the state (following / unsynced / idle).
+- ComplicationSnapshotStore: JSON in a UserDefaults suite.
+- needsWrite(over:): written for a new song, landed lyrics, a re-anchor
+  and the song's end; never because time passed.
+- complicationPlan: one entry per sung line, dated
+  savedAt + (line start - saved position); at most 60 entries and
+  15 minutes ahead, a launcher entry after the last line's outro.
+
+Tests use invented lines only. Not compiled or run here (no Swift on
+this machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

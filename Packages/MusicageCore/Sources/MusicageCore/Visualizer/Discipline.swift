@@ -29,6 +29,31 @@ public enum VizDiscipline {
     public static let flashLightMax255: Double = 2
     /// FLASH_AREA_MAX_FRACTION: the share of the screen one flash may touch.
     public static let flashAreaMaxFraction: Double = 0.1
+    /// PLATE_FOOT_OPACITY_MAX: opacity cap of a foot pattern's elements on
+    /// the nameplate (design spec §9.6, 2026-12-05).
+    public static let plateFootOpacityMax: Double = 0.85
+    /// PLATE_BACK_OPACITY_MAX: opacity cap of a back pattern's elements on
+    /// the nameplate (it passes behind the title).
+    public static let plateBackOpacityMax: Double = 0.6
+    /// PLATE_STEADY_LIGHT_MAX_255: what a pattern may add to the screen's
+    /// mean level on the nameplate, in 1/255 (twice the standard).
+    public static let plateSteadyLightMax255: Double = 6
+}
+
+/// How strongly a stage shows its pattern (design spec §9.6, 2026-12-05).
+/// `standard` is every stage's as before. `plate` is the nameplate's: the
+/// song's title is the only type on the stage and there are no lyrics for
+/// the pattern to compete with, so it is drawn darker, thicker and with a
+/// longer travel, under caps of its own. The flash caps are the same for
+/// both. (VisualizerPresence.)
+public enum VisualizerPresence: String, CaseIterable, Sendable {
+    case standard
+    case plate
+}
+
+/// The steady cap of a presence, in 1/255. (steadyLightMax.)
+public func steadyLightMax(_ presence: VisualizerPresence = .standard) -> Double {
+    presence == .plate ? VizDiscipline.plateSteadyLightMax255 : VizDiscipline.steadyLightMax255
 }
 
 /// How steep a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN; the
@@ -90,8 +115,15 @@ public struct LightBudget: Equatable, Sendable {
 }
 
 /// A budget against the screen: the contribution assumes white ink on a black
-/// ground (an upper bound for any palette, the ink is never brighter).
-public func lightBudgetOf(_ budget: VisualizerBudget, screenWidth: Double, screenHeight: Double) -> LightBudget {
+/// ground (an upper bound for any palette, the ink is never brighter). The
+/// steady cap is the presence's (the nameplate's is higher); the flash caps
+/// are the same everywhere.
+public func lightBudgetOf(
+    _ budget: VisualizerBudget,
+    screenWidth: Double,
+    screenHeight: Double,
+    presence: VisualizerPresence = .standard
+) -> LightBudget {
     let screen = max(1, screenWidth * screenHeight)
     let steady255 = (255 * budget.steadyInk) / screen
     let flash255 = (255 * budget.flashInk) / screen
@@ -100,7 +132,7 @@ public func lightBudgetOf(_ budget: VisualizerBudget, screenWidth: Double, scree
         steady255: steady255,
         flash255: flash255,
         flashFraction: flashFraction,
-        ok: steady255 <= VizDiscipline.steadyLightMax255
+        ok: steady255 <= steadyLightMax(presence)
             && flash255 <= VizDiscipline.flashLightMax255
             && flashFraction <= VizDiscipline.flashAreaMaxFraction
     )

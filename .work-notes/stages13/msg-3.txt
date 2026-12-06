@@ -1,0 +1,14 @@
+Nameplate presence and bars-bold finish from Expo build 15b
+
+- BandMeter: the nameplate's look (opacity 0.85, 4 px rules, 56 px band,
+  3 px peak tick; Expo b537212) and bars-bold's finish (peak hold and
+  fall, the cap, the kick's accent on the low side; 35e31dd).
+- Nameplate: the taller meter room (56 px instead of 36), the title and
+  artist kept clear of it.
+- Tests: NameplateTests updated; new NameplateMeterTests,
+  PlatePresenceTests (platePresence.test.ts), BarsBoldTests
+  (bandMeter.test.ts).
+
+Unverified: no Swift toolchain on the VM; first run on Codemagic.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -1,0 +1,40 @@
+Follow a song change with no sign: the 45 s patrol (Expo acc7be9)
+
+Expo build 18 (commit acc7be9, 2026-12-05) added a patrol to the song
+follower after the first device report: one track following another
+with no gap, a similar sound and the old song's clock still inside its
+lyrics gives none of the follower's signs, so the stage kept the old
+song until someone asked. This brings the patrol to the phone.
+
+- SongFollow.swift: followPatrolMs = 45_000 and FollowCue.patrol. With a
+  song confirmed and sound going on, the follower asks once the patrol
+  interval has passed since the last match of any kind ended (or since
+  the confirmation). Answered matches keep it at 45 s; matches that end
+  unanswered double it up to followMaxIntervalMs (8 min); an answer
+  brings it back. No patrol in silence, while matching, disabled or
+  without a song. The guesses' limits (30 s .. 8 min, pending 30 s,
+  settle 20 s) are unchanged; the patrol is outside them.
+  SongFollowInput gains `answers` (defaults to 0).
+- RecognitionController: `answers`, counted where a match puts a new
+  result into the state (another song, its lyrics or their absence, or
+  the same song re-anchored), before the change is reported. This is
+  Expo MusicageApp.tsx's count of new `result` objects; timeouts,
+  failures, start failures and cancels leave it alone.
+- StageModel: passes `answers`, and keeps the track on stage confirmed
+  when a patrol's match fails (FollowCue.asksAboutTheSongOnStage), so
+  an unanswered patrol backs off instead of turning the room
+  unconfirmed and retried every 5 s.
+- Watch standalone ear: unchanged. Its SHManagedSession runs in
+  continuous mode and every later match goes through LyricFollowSession
+  (a different track replaces the song), so it needs no patrol.
+- Tests: the acc7be9 patrol cases ported to SongFollowPatrolTests (plus
+  two for the patrol beside the Swift retry rule), Expo's signs()
+  filter applied to the existing cases it was applied to there, and two
+  RecognitionControllerTests for the answer count. Made-up track ids.
+- SPIKE.md: the inventory row notes the patrol.
+
+Not built or tested here (no Swift toolchain on this machine); the
+logic was traced by hand against the test expectations, and
+.work-notes/stages12/simulate_patrol.py models it (not run here either).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -1,0 +1,17 @@
+Core: mix the surge colours in gamma 2.2, as the Expo stage does
+
+surgeColors.ts mixes every colour with reanimated's interpolateColor,
+whose default path takes each channel to linear light with gamma 2.2,
+mixes there and rounds back. The port mixed the sRGB values as they are
+(mixHex), so every colour between the two ends came out darker: halfway
+from black to white was #808080 instead of #BABABA.
+
+interpolateColorGamma (ColorMix.swift) is that function, line for line;
+surgeInk, surgeAccent and contextInk use it. The lamp colour and the
+chrome keep mixHex, as palettes.ts does in Expo.
+
+Tests: SurgeColorTests (8 cases, the surgeColors.test.ts cases with the
+values worked out by hand on 0/255 channels). Not run here (no Swift on
+this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

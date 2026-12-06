@@ -1,0 +1,20 @@
+Lyrics lookup: ask the search for timed lines when /api/get has none
+
+/api/get answers with one record for the track's names. LRCLIB often
+files a song more than once, and the record it picks can be one with
+plain text only while another entry has timed lines. The lookup took
+that record as final, so such a song could not be followed (on the
+watch it was the "stuck on the first line" face of build 9).
+
+When the exact match is not instrumental and has no timed line, lookup
+now also runs the search and takes its pick if that one has timed
+lines (same title and artist by the existing pickSearchCandidate
+rules). Otherwise, and when the search fails, the exact match stands.
+A record with timed lines still costs one request.
+
+This is shared code: the phone's lookup changes the same way, and it
+is where the Swift client leaves the Expo port.
+
+Not compiled or run here (no Swift toolchain on this machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

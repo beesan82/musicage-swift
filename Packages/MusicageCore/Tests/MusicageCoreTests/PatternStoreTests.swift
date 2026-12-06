@@ -37,15 +37,26 @@ final class PatternStoreTests: XCTestCase {
         XCTAssertEqual(Set(object.keys), Set(["version", "patterns"]))
     }
 
-    func testRulesVersionIs2() {
-        XCTAssertEqual(PatternRules.version, 2)
+    // Rewritten for build 15b step 2 (Expo 35e31dd): the table changed
+    // (`tatewaku` in `curtain`'s place), so the version went 2 → 3.
+    func testRulesVersionIs3() {
+        XCTAssertEqual(PatternRules.version, 3)
+    }
+
+    func testACurtainKeptFromTheOlderRulesIsDroppedOnReading() {
+        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"curtain\",\"b\":\"wave\"}}"), [:])
+        XCTAssertEqual(
+            parsePatternEntries("{\"version\":3,\"patterns\":{\"a\":\"curtain\",\"b\":\"wave\",\"c\":\"tatewaku\"}}"),
+            ["b": .wave, "c": .tatewaku]
+        )
     }
 
     func testOtherVersionReadsAsNoPatterns() {
         XCTAssertEqual(parsePatternEntries("{\"patterns\":{\"a\":\"wave\"}}"), [:])
         XCTAssertEqual(parsePatternEntries("{\"version\":1,\"patterns\":{\"a\":\"wave\"}}"), [:])
         XCTAssertEqual(parsePatternEntries("{\"version\":\"2\",\"patterns\":{\"a\":\"wave\"}}"), [:])
-        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\"}}"), ["a": .wave])
+        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\"}}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":3,\"patterns\":{\"a\":\"wave\"}}"), ["a": .wave])
         // Explicit versions round-trip, and only under their own version.
         XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7), version: 7), ["a": .ring])
         XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7)), [:])
@@ -60,12 +71,12 @@ final class PatternStoreTests: XCTestCase {
         let book = PatternBook(store: store)
         // Not remembered: the stage observes the song again.
         XCTAssertNil(book.recall("shazam-1"))
-        book.remember("shazam-1", .curtain)
+        book.remember("shazam-1", .tatewaku)
         // The file now holds the new choice under the current version, and
         // nothing from the old rules.
         let written = parsed(try String(contentsOf: url, encoding: .utf8))
         XCTAssertEqual(written["version"] as? Int, PatternRules.version)
-        XCTAssertEqual(written["patterns"] as? [String: String], ["shazam-1": "curtain"])
+        XCTAssertEqual(written["patterns"] as? [String: String], ["shazam-1": "tatewaku"])
     }
 
     func testSerializeDropsMalformedEntries() {
@@ -76,9 +87,9 @@ final class PatternStoreTests: XCTestCase {
     func testParseDropsMalformedContentAndUnknownKeys() {
         XCTAssertEqual(parsePatternEntries("{not json"), [:])
         XCTAssertEqual(parsePatternEntries("null"), [:])
-        XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":[]}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":3,\"patterns\":[]}"), [:])
         XCTAssertEqual(
-            parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\",\"b\":\"mandala\",\"c\":3,\"\":\"bars\"}}"),
+            parsePatternEntries("{\"version\":3,\"patterns\":{\"a\":\"wave\",\"b\":\"mandala\",\"c\":3,\"\":\"bars\"}}"),
             ["a": .wave]
         )
     }
@@ -114,11 +125,11 @@ final class PatternStoreTests: XCTestCase {
         let store = MemoryPatternStore()
         let book = PatternBook(store: store)
         XCTAssertNil(book.recall("shazam-1"))
-        book.remember("shazam-1", .curtain)
-        XCTAssertEqual(book.recall("shazam-1"), .curtain)
+        book.remember("shazam-1", .tatewaku)
+        XCTAssertEqual(book.recall("shazam-1"), .tatewaku)
         let saved = parsed(store.saved ?? "")
         XCTAssertEqual(saved["version"] as? Int, PatternRules.version)
-        XCTAssertEqual(saved["patterns"] as? [String: String], ["shazam-1": "curtain"])
+        XCTAssertEqual(saved["patterns"] as? [String: String], ["shazam-1": "tatewaku"])
     }
 
     func testBookRecallsAfterRestart() {
@@ -147,10 +158,10 @@ final class PatternStoreTests: XCTestCase {
         book.remember("a", .wave)
         book.remember("b", .ring)
         _ = book.recall("a")
-        book.remember("c", .curtain)
+        book.remember("c", .tatewaku)
         XCTAssertNil(book.recall("b"))
         XCTAssertEqual(book.recall("a"), .wave)
-        XCTAssertEqual(book.recall("c"), .curtain)
+        XCTAssertEqual(book.recall("c"), .tatewaku)
     }
 
     func testBookDefaultLimitIsPatternMemoryLimit() {

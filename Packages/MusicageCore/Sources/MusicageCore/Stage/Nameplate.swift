@@ -14,8 +14,13 @@ import Foundation
 //   artistGap
 //   accent rule 12x2, ruleGap, artist line (secondary face, s)
 //   meterGap
-//   the meter (MeterConstants.maxHeight tall, standing on area.bottom)
+//   the meter (PLATE_METER_MAX_HEIGHT tall, standing on area.bottom)
 // and on the caption baseline, the note (gothic xs, like the idle caption).
+//
+// The meter's room is the nameplate's own, taller than the clock's and the
+// lyric sheet's (design spec §9.6, 2026-12-05; Expo b537212): the song's
+// pattern is drawn stronger here. The rest of the composition is as before,
+// with 20 px less room for the title above.
 //
 // Fitting a long name:
 // - The title steps down xl -> l -> m -> s, at most two columns (rows), as
@@ -189,10 +194,10 @@ public func composeNameplate(
     let secondary = measureFor(faces.secondary, .regular)
 
     // The meter stands on the foot of the print area.
-    let meterTop = area.bottom - MeterConstants.maxHeight
+    let meterTop = area.bottom - MeterConstants.plateMaxHeight
     let meter = MeterRow(
         x: area.left, width: area.right - area.left,
-        baseline: area.bottom, maxHeight: MeterConstants.maxHeight
+        baseline: area.bottom, maxHeight: MeterConstants.plateMaxHeight
     )
 
     // The artist line above it, in s; a name too wide for the area drops

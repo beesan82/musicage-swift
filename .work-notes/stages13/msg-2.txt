@@ -1,0 +1,19 @@
+Visualizer patterns from Expo build 15b: wave, ripple, ring, tatewaku, landscape
+
+- Patterns/*.swift: ports of src/visualizer/patterns/{wave,ripple,ring,
+  tatewaku,landscape}.ts (da8a87c, 35e31dd, 2b9a2cb), numbers and rules
+  as in Expo, with a standard and a nameplate look each. landscape
+  includes the ridges and rocks of step 2. The 15d-3 director inputs
+  (reach, kime) are not ported.
+- PatternRegistry.swift: which patterns are drawn (all but stipple) and
+  each one's worst case at both presences, checked against the light caps.
+- PatternScene.swift: the per-song running state (PatternRunner, as
+  patternState.ts), one frame of each pattern on show, and the drawing as
+  a list of marks so the app only strokes them.
+- Tests: Wave, Ripple, Ring, Tatewaku, Landscape (ported from the Expo
+  pattern tests), PatternScene (from PatternRenderers.test.tsx),
+  DisciplinePresence.
+
+Unverified: no Swift toolchain on the VM; first run on Codemagic.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

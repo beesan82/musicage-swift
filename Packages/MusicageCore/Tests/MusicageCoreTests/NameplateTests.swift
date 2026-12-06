@@ -117,8 +117,34 @@ final class NameplateTests: XCTestCase {
         let area = self.area
         XCTAssertEqual(
             try compose().meter,
-            MeterRow(x: area.left, width: area.right - area.left, baseline: area.bottom, maxHeight: MeterConstants.maxHeight)
+            MeterRow(x: area.left, width: area.right - area.left, baseline: area.bottom, maxHeight: MeterConstants.plateMaxHeight)
         )
+    }
+
+    // Expo b537212 (design spec §9.6): the nameplate's meter room is its own.
+    func testTheMeterRoomIsTheNameplatesOwn56pxTallerThanTheClocks36() throws {
+        XCTAssertEqual(MeterConstants.plateMaxHeight, 56)
+        XCTAssertGreaterThan(MeterConstants.plateMaxHeight, MeterConstants.maxHeight)
+        XCTAssertEqual(try compose().meter.maxHeight, MeterConstants.plateMaxHeight)
+    }
+
+    func testTheTallerMeterLeavesTheTitleWholeAndClearOfTheArtistsRule() throws {
+        let area = self.area
+        // The short vertical title is not stepped down for the meter's sake.
+        XCTAssertEqual(try compose(song).title.layout.sizePx, 390 * DirectionSize.xl.ratio, accuracy: close)
+        for track in [song, latin] {
+            let plate = try compose(track)
+            XCTAssertEqual(plate.title.text, track.title)
+            let bounds = plate.title.layout.bounds
+            XCTAssertGreaterThanOrEqual(bounds.y, area.top - 1e-6)
+            // ARTIST_GAP (24 px) over the artist's rule.
+            XCTAssertLessThanOrEqual(bounds.y + bounds.height, plate.artist.rule.y - 24 + 1e-6)
+            // And everything under the title stays over the meter's room.
+            let meterTop = plate.meter.baseline - plate.meter.maxHeight
+            for glyph in plate.artist.glyphs {
+                XCTAssertLessThanOrEqual(glyph.y + s * 0.12, meterTop - 20 + 1e-6)
+            }
+        }
     }
 
     func testTheArtistStandsSmallAboveTheMeterUnderA12x2AccentRuleFromTheLeftMargin() throws {
@@ -126,7 +152,7 @@ final class NameplateTests: XCTestCase {
         let artist = try compose().artist
         XCTAssertEqual(artist.sizePx, s)
         XCTAssertEqual(chars(artist.glyphs), song.artist)
-        let baseline = area.bottom - MeterConstants.maxHeight - 20 - s * 0.12
+        let baseline = area.bottom - MeterConstants.plateMaxHeight - 20 - s * 0.12
         for glyph in artist.glyphs {
             XCTAssertEqual(glyph.y, baseline, accuracy: close)
             XCTAssertEqual(glyph.rotateDeg, 0)
@@ -300,7 +326,7 @@ final class NameplateTests: XCTestCase {
             viewportWidth: viewport.width, area: area, measureFor: { _, _ in mixed }
         ))
         let baseline = plate.artist.glyphs[0].y
-        let meterTop = area.bottom - MeterConstants.maxHeight
+        let meterTop = area.bottom - MeterConstants.plateMaxHeight
         // The deepest descent (the Latin letters') ends METER_GAP (20px) above the meter.
         XCTAssertEqual(baseline + s * 0.25, meterTop - 20, accuracy: close)
         // The rule clears the tallest ascent (the kana's) by 6px.

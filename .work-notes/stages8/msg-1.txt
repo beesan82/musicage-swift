@@ -1,0 +1,32 @@
+Watch: stop showing untimed lyrics as lines that never move
+
+Device report, build 9: the watch recognized a song in its middle, and
+the lyrics stayed on the very first line however long it played.
+
+The path that produces exactly this: when LRCLIB's record has plain
+text only, finishLookup() stored plainLyricWindow(text:) — the first
+two lines of the text — and window(nowMs:) returned that static window
+whenever the song had no timed lines. The view drew it in the same
+current/next slots as a followed song. The match offset never entered
+it and no clock could move it, so it looked like a follower stuck on
+line one. The timed path was checked and is sound: the offset goes from
+the match into the LyricFollower anchor, and the view's TimelineView
+recomputes the line from the anchor and MonotonicClock every 0.25 s
+without needing the microphone session.
+
+- LyricFollowSession keeps plain text apart from timed lines
+  (setPlainText) and face(nowMs:) answers .followed / .unsynced /
+  .none; plain text can no longer be handed out as a window.
+  plainLyricWindow is removed.
+- The watch face shows plain lyrics as the whole text under the note
+  "同期情報のない歌詞です", outside the TimelineView.
+- Under followed lines the face prints the song position (m:ss) in
+  small print, so the next device check can tell an offset problem
+  from a drawing problem at a glance.
+
+Tests: a mid-song match starts on the line the song is at; the offset
+survives a lookup that lands later; the face goes on with no further
+observation; plain text is never a window; a new song drops it.
+Not compiled or run here (no Swift toolchain on this machine).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

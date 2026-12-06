@@ -1,0 +1,23 @@
+Port the Expo typesetting: idle clock, nameplate, plain lyric sheet, ornaments, context lines
+
+Pure layout in MusicageCore, from the Expo sources (commit 63e4e68 plus
+the feat/auto-follow-sync working tree), with the Expo tests'
+expectations.
+
+- IdleComposition.swift (idleComposition.ts): composeClock, including
+  the date baseline's clamp above the meter and the time's clamp under
+  the print area's top; idleFaces.
+- Nameplate.swift (nameplate.ts): the title as the line on stage
+  (xl down to s, ellipsis), the artist row and its 12x2 rule.
+- PlainSheet.swift (plainSheet.ts): paragraphs, wrapping, tiers, the
+  size steps and the squeeze, the whole sheet at once.
+- Ornaments.swift (Ornaments.tsx): rule, doubled frame, circle, grid,
+  numeral, and the room each takes around the line (lineArea).
+- ContextLine.swift (contextLine in LyricStage.tsx): the neighbours
+  beside a horizontal or a vertical line, with the 10x2 accent rule.
+- Tests: IdleCompositionTests, NameplateTests, PlainSheetTests,
+  OrnamentContextTests.
+
+Not compiled here (no Swift toolchain on this VM).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

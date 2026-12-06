@@ -1,0 +1,18 @@
+Stage: emphasized glyphs of an accent line take the accent in turn
+
+Port of GlyphLayer.tsx's colour rule. The port drew every lyric glyph
+in the ink, so an accent line's emphasized glyphs never took the accent.
+Now, on an accent line, the emphasized glyphs move from the ink to the
+accent one after another across the line: each ramps over its own
+1/count of the line's span, from the line's start to the next line's
+start on the stage clock (emphasisMigration). Without a next line, and
+on the leaving line, they are the accent statically. The body gradient
+migrates stop by stop. The idle clock's scatter keeps the weekday's
+accent and the seconds' and date's alpha, as the Expo idle exit does.
+
+Core: GlyphInk.swift (emphasisMigration, emphasisOrders, glyphFill).
+
+Tests: EmphasisMigrationTests (10 cases, the GlyphLayer.test.tsx colour
+and body cases). Not run here (no Swift on this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

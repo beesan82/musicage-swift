@@ -1,0 +1,17 @@
+Stage: the beat-head glow follows its glyph's motion
+
+GlowLayer.tsx gives each blurred twin the same glyphTransform as its
+glyph (emphasized, never reduced, never leaving), so the glow never
+detaches during an entrance. The port drew the glow at the glyphs' rest
+positions, with no motion at all. The glow now takes the line's motion
+(one input shared by the glyphs and their twins), its opacity is the
+motion's times the glow's, and each twin is its own blurred layer (at
+most three).
+
+The nameplate's and sheet's title go through the same glow, as in
+LyricStage.tsx. The title has no emphasis, so it does not glow, in Expo
+either.
+
+No Core change. Not built here (no Swift on this machine).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
