@@ -65,6 +65,10 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 - 歌詞の引き方（`LrclibClient.lookup`、iPhone と共通）：`/api/get` の答えに時刻つきの行が無い時は `/api/search` も引き、曲名とアーティスト名が一致する時刻つきのレコードがあればそちらを使う。無ければ、または検索が失敗すれば、`/api/get` の答えのまま。
 - 何を出すかは `LyricFollowSession.face(nowMs:)`（MusicageCore、単体テストつき）が決める。
 
+2026-12-06 の変更（ビルド11がアーカイブの署名で失敗）：
+- 上の表の `Watch/MusicageWatch.entitlements` から `com.apple.developer.shazamkit` を外した（iPhone 側の `App/MusicageSpike/MusicageSpike.entitlements` からも）。再発行したプロファイルにはこのキーが載らず、宣言していると手動署名のアーカイブが止まる。
+- ShazamKit を使う許可は、両 App ID（`com.musicage.app.swift` と `.watchkitapp`）で ShazamKit App Service を有効にしておくことで得る。これは今までどおり要る。
+
 割り切り（スパイクの範囲）：
 - 前面で開いている間だけ聞き取れる。手首を下ろしてアプリが止まれば照合は止まり、最後の状態が画面に残る（従来の保持仕様と同じ）。
 - 単体モードに音のメーターは無い（SHManagedSession は帯域レベルを公開しない）。メーターは iPhone フィード側だけ。

@@ -56,13 +56,16 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        # ShazamKit note: catalog matching needs BOTH switches — the App
-        # Service enabled on the App ID in the developer portal AND the
-        # com.apple.developer.shazamkit entitlement in the app (the file
-        # above, which is what Xcode's ShazamKit capability writes). Without
-        # the entitlement the session is refused (ShazamCore error 102,
-        # "not allowed") and every match fails; an earlier note here claimed
-        # no entitlement was needed, which was wrong — see SPIKE.md §8.8.
+        # ShazamKit note: catalog matching is allowed by the ShazamKit App
+        # Service enabled on the App ID in the developer portal, proved by
+        # the embedded provisioning profile. There is no entitlement key to
+        # declare: a regenerated profile never carries
+        # com.apple.developer.shazamkit, so declaring it in the file above
+        # fails the manually signed archive ("Entitlement ... not found and
+        # could not be included in profile", build 11, 2026-12-06). The Expo
+        # app matches on device with no such key. The file above is kept,
+        # empty, so the target still has an entitlements file to grow into.
+        # (SPIKE.md §8.8 added the key; that was reverted in BRIEF11.)
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 周囲で流れている音楽を聴き取り、曲を認識するためにマイクを使います。音声は保存しません（曲の照合には ShazamKit のフィンガープリントだけを使います）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
@@ -71,9 +74,9 @@ targets:
   # Bundle ID must be the iOS bundle ID + ".watchkitapp".
   # Since the standalone spike (SPIKE.md §8.9) the watch is also an ear:
   # SHManagedSession (watchOS 10+) records and matches on the wrist, so
-  # this target carries the same ShazamKit entitlement as the iPhone app
-  # (the matching App Service must be enabled on the watch App ID too)
-  # and links MusicageCore for the LRCLIB client and lyric math.
+  # the ShazamKit App Service must be enabled on the watch App ID too
+  # (no entitlement key, same as the iPhone app above), and this target
+  # links MusicageCore for the LRCLIB client and lyric math.
   # App Group (2026-12-06): the watch app writes the complication's
   # snapshot (title, timed lyric lines, one position/time pair) into the
   # group's UserDefaults, so this target and the complication below both
@@ -90,7 +93,6 @@ targets:
     entitlements:
       path: Watch/MusicageWatch.entitlements
       properties:
-        com.apple.developer.shazamkit: true
         com.apple.security.application-groups:
           - group.com.musicage.app.swift
     sources:

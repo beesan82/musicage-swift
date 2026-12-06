@@ -4,8 +4,10 @@
 #
 # One-time setup, done by the user (see SPIKE.md "佐事の手作業"; no secrets in this repo):
 #   1. Apple Developer: create the App ID for the bundle ID below.
-#      (ShazamKit is not used by this spike; enable the ShazamKit App Service
-#      on this App ID before the ear starts matching.)
+#      Enable the ShazamKit App Service on this App ID (and on the watch App
+#      ID in step 5): that is the whole permission. Do not add a
+#      com.apple.developer.shazamkit key to any .entitlements file; profiles
+#      never carry it, and the archive then fails at signing (build 11).
 #   2. App Store Connect: create the app record for that bundle ID, then put its
 #      numeric Apple ID into APP_STORE_APPLE_ID below.
 #   3. Apple Developer: create an App Store provisioning profile for the bundle ID;
