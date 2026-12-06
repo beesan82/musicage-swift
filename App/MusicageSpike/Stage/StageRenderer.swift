@@ -1063,7 +1063,7 @@ final class StageRenderer {
         if !idleWasDrawn || idleRiseFromMs == nil { idleRiseFromMs = now }
         idleDrawnThisFrame = true
         if idleExiting != nil {
-            drawIdleExit(model: model, in: &context, palette: palette, now: now)
+            drawIdleExit(model: model, in: &context, palette: palette, now: now, reduceMotion: reduceMotion)
             if idleExiting == nil { idleRiseFromMs = now }
         } else {
             let elapsed = now - (idleRiseFromMs ?? now)

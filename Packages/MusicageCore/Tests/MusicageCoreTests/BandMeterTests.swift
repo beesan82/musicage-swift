@@ -240,7 +240,7 @@ final class PatternReadingTests: XCTestCase {
     func testRecalledReading() {
         let lines = patternReadingLines(PatternReading(key: .ring, version: PatternRules.version, summary: nil))
         XCTAssertEqual(lines, [
-            "ring · 規則 v2 · 記憶から",
+            "ring · 規則 v3 · 記憶から",
             "記憶から出したキーなので、観測値はありません",
         ])
     }
@@ -248,7 +248,7 @@ final class PatternReadingTests: XCTestCase {
     func testObservedReading() {
         let lines = patternReadingLines(PatternReading(key: .ring, version: PatternRules.version, summary: plainSummary()))
         XCTAssertEqual(lines, [
-            "ring · 規則 v2 · 観測",
+            "ring · 規則 v3 · 観測",
             "テンポ 110 BPM（ばらつき 0.050、拍あり 100%）→ 中",
             "エネルギー 0.58（-52 dBFS）→ 中",
             "帯域 低 -55 / 中 -55 / 高 -67 dBFS（低−中 +0、高−中 −12 dB）→ 均等",
@@ -258,6 +258,6 @@ final class PatternReadingTests: XCTestCase {
 
     func testStaleVersionIsMarked() {
         let lines = patternReadingLines(PatternReading(key: .wave, version: 1, summary: nil))
-        XCTAssertEqual(lines.first, "wave · 規則 v1（現在 v2） · 記憶から")
+        XCTAssertEqual(lines.first, "wave · 規則 v1（現在 v3） · 記憶から")
     }
 }
