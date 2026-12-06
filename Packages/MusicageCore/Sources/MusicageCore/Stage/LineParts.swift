@@ -43,16 +43,6 @@ public enum StageCorner: String, CaseIterable, Sendable {
     }
 }
 
-public struct StagePoint: Equatable, Sendable {
-    public var x: Double
-    public var y: Double
-
-    public init(x: Double, y: Double) {
-        self.x = x
-        self.y = y
-    }
-}
-
 public struct ProofSlash: Equatable, Sendable {
     /// The glyph's code-point index (keys).
     public var index: Int
