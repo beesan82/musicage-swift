@@ -1,0 +1,20 @@
+App: diagnostic overlay, pattern override, Reduce Motion switch
+
+The settings sheet's development block gains three controls, all off by
+default and never saved:
+
+- 診断オーバーレイ: a small block of numbers at the stage's top-left edge,
+  ten times a second (StageDiagnosticOverlay). It takes no touches and
+  sits beside the 15c line-parts sampler.
+- パターン: 自動, or any VisualizerKey drawn on every stage. It cuts into
+  StageRenderer's plan only; the interlude's clock and the lamp follow
+  the pattern actually drawn.
+- 視差効果を減らすを無視: draw the stage as if the system's Reduce Motion
+  were off. The Expo app never reads that setting (App.tsx passes no
+  reducedMotion, so it is always false there), while this port honours
+  it: every pattern rests (bars flat at 3 px), glyphs neither enter nor
+  move on the beat, no glow, no camera. If the device has it on, that
+  alone explains build 14's report; the switch tells on the device.
+
+The ear's latest frame is also kept unobserved for the overlay, and the
+model remembers when the song's pattern observation gave up.

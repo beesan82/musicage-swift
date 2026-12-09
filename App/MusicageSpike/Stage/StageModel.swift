@@ -51,6 +51,22 @@ final class StageModel {
     @ObservationIgnored private var rulesDirection: SongDirection?
     @ObservationIgnored private var directionLines: [String] = []
 
+    // MARK: Development tools (BRIEF15; the settings sheet's development
+    // block, off by default, never saved)
+
+    /// Shows the diagnostic overlay (StageDiagnosticOverlay): the ear's
+    /// levels, the beat, the surge, the pattern and the stage, as numbers.
+    var diagnosticsOverlay = false
+    /// Draws this pattern on every stage instead of the planned one
+    /// (planStageVisualizer(…, override:)); nil is the automatic choice.
+    var patternOverride: VisualizerKey? = nil
+    /// Draws as if the system's Reduce Motion were off. The Expo app never
+    /// reads that setting (App.tsx passes no `reducedMotion`, so it is
+    /// always false there); this port honours it, which stops every
+    /// pattern's frame, the beat-driven holds, the glow and the camera.
+    /// The switch tells on the device whether that is what hides them.
+    var ignoreSystemReduceMotion = false
+
     private func applyDirection() {
         direction = linePartsSampler
             ? rulesDirection.map { sampleLineParts($0, lines: directionLines) }
@@ -119,6 +135,21 @@ final class StageModel {
     @ObservationIgnored private(set) var envelopeLow: Double = 0
     @ObservationIgnored private(set) var envelopeMid: Double = 0
     @ObservationIgnored private(set) var envelopeHigh: Double = 0
+    /// The latest raw ear frame, unobserved (the diagnostic overlay reads
+    /// it on its own clock; `frame` above is observed by the ear's meters).
+    @ObservationIgnored private(set) var latestFrame: EarFrame?
+    /// The current song's observer ran out of time (OBSERVE_LIMIT_MS)
+    /// without enough sound: it keeps `bars`. For the overlay.
+    @ObservationIgnored private var patternGaveUp = false
+
+    /// Where the current song's pattern stands, for the overlay.
+    var patternSource: PatternSourceState {
+        if let observer = patternObserver {
+            return .observing(heardMs: observer.heardSoFarMs, elapsedMs: observer.elapsedSoFarMs)
+        }
+        if songPattern != nil { return patternSummary == nil ? .recalled : .chosen }
+        return patternGaveUp ? .gaveUp : .none
+    }
 
     // MARK: Machinery
 
@@ -360,6 +391,7 @@ final class StageModel {
             UIApplication.shared.isIdleTimerDisabled = true
         }
         self.frame = frame
+        latestFrame = frame
         PhoneWatchBridge.shared.sendFeatures(WatchFeatures(
             rms: Double(frame.rms), low: Double(frame.low),
             mid: Double(frame.mid), high: Double(frame.high)
@@ -411,6 +443,7 @@ final class StageModel {
                 patternSummary = observer.summary()
                 patternObserver = nil
             case .gaveUp:
+                patternGaveUp = true
                 patternObserver = nil
             case .observing:
                 break
@@ -471,6 +504,7 @@ final class StageModel {
             patternSummary = nil
             patternObserver = nil
             patternWatchTrackId = nil
+            patternGaveUp = false
         }
 
         // The direction of the recognized song. Without lines the rules
@@ -505,6 +539,7 @@ final class StageModel {
             // (selectPattern.ts). A re-anchor of the same track does not
             // restart either.
             patternSummary = nil
+            patternGaveUp = false
             if let recalled = patternBook.recall(track.trackId) {
                 songPattern = recalled
                 patternObserver = nil

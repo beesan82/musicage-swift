@@ -172,6 +172,17 @@ final class StageRenderer {
     private var vizLastTs: Double?
     private var vizKey: VisualizerKey = .bars
     private var vizLeaving: (key: VisualizerKey, atMs: Double)?
+    /// The last frame's visualizer plan and stage, for the development
+    /// overlay (BRIEF15).
+    private(set) var lastPlan: StageVisualizerPlan?
+    private(set) var lastStage: VisualizerStage?
+
+    /// The song's pattern as the stage kinds read it: the development
+    /// override when one is set (so the interlude's clock and the lamp
+    /// follow the pattern actually drawn), else the song's.
+    private func stagePattern(_ model: StageModel) -> VisualizerKey? {
+        model.patternOverride ?? model.songPattern
+    }
 
     /// One glyph of the idle clock (idleComposition.ts): the weekday is
     /// drawn in the accent; the seconds and the date carry an alpha.
@@ -286,7 +297,7 @@ final class StageRenderer {
             plate = nil
             drawVisualizer(model: model, kind: kind, in: &context, area: area, size: size, focus: focus, palette: palette, now: now, reduceMotion: reduceMotion)
             drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
-            if interludeShowsClock(songPattern: model.songPattern, drawable: PatternRegistry.isDrawable) {
+            if interludeShowsClock(songPattern: stagePattern(model), drawable: PatternRegistry.isDrawable) {
                 drawIdle(model: model, in: &context, viewport: viewport, palette: palette, now: now, date: date, reduceMotion: reduceMotion)
             }
         case .idle:
@@ -353,7 +364,7 @@ final class StageRenderer {
         // (under a foot pattern), else at its idle place (LyricStage.tsx
         // focusTarget with no scene).
         if kind == .interlude {
-            return interludeShowsClock(songPattern: model.songPattern, drawable: PatternRegistry.isDrawable)
+            return interludeShowsClock(songPattern: stagePattern(model), drawable: PatternRegistry.isDrawable)
                 ? clockFocus : SurfaceModel.idleFocus
         }
         // The nameplate's title is the line on stage; on the lyric sheet
@@ -1234,7 +1245,14 @@ final class StageRenderer {
         case .synced: stage = .synced
         case .interlude: stage = .interlude
         }
-        let plan = planStageVisualizer(stage: stage, songPattern: model.songPattern, drawable: PatternRegistry.isDrawable)
+        // The development override (BRIEF15) cuts in here and nowhere else:
+        // with none set this is the automatic plan, unchanged.
+        let plan = planStageVisualizer(
+            stage: stage, songPattern: model.songPattern, drawable: PatternRegistry.isDrawable,
+            override: model.patternOverride
+        )
+        lastPlan = plan
+        lastStage = stage
 
         // One visualizer per song: a new track starts from nothing.
         let songKey = model.recognition.result?.track.map { "viz-song:\($0.artist)/\($0.title)" } ?? "viz-none"

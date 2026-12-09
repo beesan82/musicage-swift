@@ -1,0 +1,17 @@
+Core: a pattern override and the device overlay's numbers
+
+Build 14 shows the lyrics following on the device but no visualizer and
+no motion, while every logic test passes. Two development tools to tell
+the causes apart on the device, both off unless switched on:
+
+- planStageVisualizer(stage:songPattern:drawable:override:): with no
+  override it is the automatic plan, unchanged (pinned for every stage,
+  song pattern and drawable set); with one, that pattern is asked for on
+  every stage and goes through the same fallbacks, presence, dimming and
+  cut-out.
+- StageDiagnosticReadout / stageDiagnosticLines: the ear's four levels
+  with their dBFS, energy, surge, the beat, the frame's age, the stage,
+  the pattern asked for and drawn and where it came from, and Reduce
+  Motion. Numbers only.
+- PatternObserver exposes how much it has heard and how long it has
+  waited, for the overlay. Nothing about the choice changes.

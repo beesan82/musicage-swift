@@ -94,6 +94,40 @@ struct SettingsView: View {
                         .font(chromeFont(weight: .regular, size: 14))
                         .foregroundStyle(theme.ink)
                         .tint(theme.accent)
+                        // BRIEF15's device tools, off by default and never
+                        // saved: the numbers overlay, the pattern override
+                        // and drawing as if Reduce Motion were off.
+                        Toggle("診断オーバーレイ", isOn: Binding(
+                            get: { model.diagnosticsOverlay },
+                            set: { model.diagnosticsOverlay = $0 }
+                        ))
+                        .font(chromeFont(weight: .regular, size: 14))
+                        .foregroundStyle(theme.ink)
+                        .tint(theme.accent)
+                        HStack {
+                            Text("パターン")
+                                .font(chromeFont(weight: .regular, size: 14))
+                                .foregroundStyle(theme.ink)
+                            Spacer()
+                            Picker("パターン", selection: Binding(
+                                get: { model.patternOverride },
+                                set: { model.patternOverride = $0 }
+                            )) {
+                                Text("自動").tag(VisualizerKey?.none)
+                                ForEach(VisualizerKey.allCases, id: \.self) { key in
+                                    Text(key.rawValue).tag(VisualizerKey?.some(key))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(theme.ink)
+                        }
+                        Toggle("視差効果を減らすを無視", isOn: Binding(
+                            get: { model.ignoreSystemReduceMotion },
+                            set: { model.ignoreSystemReduceMotion = $0 }
+                        ))
+                        .font(chromeFont(weight: .regular, size: 14))
+                        .foregroundStyle(theme.ink)
+                        .tint(theme.accent)
                         // The pattern reading (patternReading.ts): why the
                         // stage's visualizer pattern is what it is.
                         ForEach(patternReadingLines(model.patternReading), id: \.self) { line in

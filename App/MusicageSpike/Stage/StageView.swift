@@ -22,6 +22,13 @@ struct StageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Reduce Motion as the stage applies it: the system's, unless the
+    /// development switch says to draw as if it were off (BRIEF15; the
+    /// Expo app never reads the system setting at all).
+    private var stageReduceMotion: Bool {
+        reduceMotion && !model.ignoreSystemReduceMotion
+    }
+
     var body: some View {
         let theme = chromeTheme(palette: model.direction?.palette ?? .defaultPalette)
         GeometryReader { geo in
@@ -38,7 +45,7 @@ struct StageView: View {
                             size: size,
                             insets: geo.safeAreaInsets,
                             date: timeline.date,
-                            reduceMotion: reduceMotion
+                            reduceMotion: stageReduceMotion
                         )
                     }
                 }
@@ -53,7 +60,7 @@ struct StageView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
                     let drift = burnInDrift(
                         timeSeconds: timeline.date.timeIntervalSinceReferenceDate,
-                        reducedMotion: reduceMotion
+                        reducedMotion: stageReduceMotion
                     )
                     ZStack {
                         VStack(spacing: 0) {
@@ -82,6 +89,22 @@ struct StageView: View {
                     }
                     .offset(x: drift.x, y: drift.y)
                     .animation(.linear(duration: 1), value: drift)
+                }
+                // The development overlay (BRIEF15), at the top-left edge
+                // under the wordmark row; it takes no touches.
+                if model.diagnosticsOverlay {
+                    VStack {
+                        HStack {
+                            StageDiagnosticOverlay(
+                                model: model, renderer: renderer, reduceMotion: stageReduceMotion
+                            )
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, geo.safeAreaInsets.top + 34)
+                    .padding(.leading, 8)
+                    .allowsHitTesting(false)
                 }
             }
         }

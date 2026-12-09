@@ -289,6 +289,11 @@ public final class PatternObserver {
         self.seed = seed
     }
 
+    /// Sound heard so far and time gone since the confirmation, ms (for
+    /// the development overlay, BRIEF15; never stored).
+    public var heardSoFarMs: Double { heardMs }
+    public var elapsedSoFarMs: Double { elapsedMs }
+
     /// What has been heard so far (at a verdict: what it was chosen from).
     /// For the settings sheet's development readout only; never stored.
     public func summary() -> AcousticSummary {
