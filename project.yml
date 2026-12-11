@@ -73,10 +73,11 @@ targets:
   # Watch companion (WATCH.md). SwiftUI only — no JS runs on watchOS.
   # Bundle ID must be the iOS bundle ID + ".watchkitapp".
   # Since the standalone spike (SPIKE.md §8.9) the watch is also an ear:
-  # SHManagedSession (watchOS 10+) records and matches on the wrist, so
-  # the ShazamKit App Service must be enabled on the watch App ID too
-  # (no entitlement key, same as the iPhone app above), and this target
-  # links MusicageCore for the LRCLIB client and lyric math.
+  # the wrist records and matches on its own (SHManagedSession until
+  # BRIEF16, now MusicageEar's EarListener with SHSession), so the
+  # ShazamKit App Service must be enabled on the watch App ID too (no
+  # entitlement key, same as the iPhone app above), and this target links
+  # MusicageCore for the LRCLIB client and lyric math.
   # App Group (2026-12-06): the watch app writes the complication's
   # snapshot (title, timed lyric lines, one position/time pair) into the
   # group's UserDefaults, so this target and the complication below both
@@ -100,6 +101,10 @@ targets:
       - Shared
     dependencies:
       - package: MusicageCore
+      # BRIEF16 (2026-12-11): the watch's ear is the phone's EarListener
+      # (AVAudioEngine tap -> SHSession + EarAnalyzer), which also feeds
+      # the listening meter. SHManagedSession is no longer used.
+      - package: MusicageEar
       # Embeds the complication in the watch app (PlugIns/ folder).
       - target: MusicageWatchComplication
     settings:
@@ -109,8 +114,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: MUSICAGE
         INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.musicage.app.swift
-        # SHManagedSession asks for the microphone itself and uses this
-        # text when it does (same wording as the iPhone app).
+        # EarListener asks for the microphone (AVAudioApplication) and the
+        # system shows this text when it does (same wording as the iPhone
+        # app). Until BRIEF16 SHManagedSession asked, with the same text.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 周囲で流れている音楽を聴き取り、曲を認識するためにマイクを使います。音声は保存しません（曲の照合には ShazamKit のフィンガープリントだけを使います）。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "4"

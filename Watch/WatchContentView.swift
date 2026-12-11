@@ -10,7 +10,8 @@ import SwiftUI
 /// - the phone companion (WatchSession) — the original display-only
 ///   feed, the fallback shown under the ear's state while the wrist holds
 ///   no song of its own: the lyric line if the phone sent one, otherwise
-///   the track title / artist, over the band meter.
+///   the track title / artist, over the band meter (left out while the
+///   wrist's own listening meter is up, BRIEF16).
 ///
 /// There are no buttons (the owner's design, 2026-12-02: an open app is
 /// already listening). The ear listens while the app is in front; the
@@ -33,7 +34,11 @@ struct WatchContentView: View {
 
                 if ear.track == nil, session.hasReceived {
                     phoneContent
-                    meterBlock
+                    // One meter at a time: while the wrist's own row is
+                    // up, the phone's levels are not repeated under it.
+                    if !ear.showsListeningMeter {
+                        meterBlock
+                    }
                 }
             }
             .padding(.horizontal, 4)
@@ -80,6 +85,11 @@ struct WatchContentView: View {
             Text("腕のマイクで聞いています")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+            // The room, as the wrist hears it (BRIEF16).
+            if ear.showsListeningMeter {
+                ListeningMeterView(ear: ear)
+                    .padding(.top, 4)
+            }
             // The last failure's small print, while the retry runs.
             diagnosticLine
         case .resolving:
@@ -249,5 +259,101 @@ struct WatchContentView: View {
 
     private func clamp(_ value: Double) -> Double {
         min(max(value, 0), 1)
+    }
+}
+
+/// The listening meter (BRIEF16): while the wrist reads and holds no song,
+/// a row of bars answers the room under the "聴き取り中" words.
+///
+/// The look joins the two meters it descends from. The row is the phone's
+/// foot meter (BandMeter.swift): the low band at the left, the mid in the
+/// centre, the high at the right, each rule with its fixed uneven shape,
+/// a peak tick over each rule that holds and then falls (`bars-bold`), one
+/// ink at the nameplate's opacity. The bars themselves are the
+/// complication's MeterBars: upright, rounded, on one baseline, a gap a
+/// little narrower than a bar. Under the row a thin line follows the
+/// overall level. In silence the row lies at its base and the line is
+/// empty, so a still row reads as "nothing heard", not as a frozen meter.
+///
+/// The numbers come from WatchListenMeter (MusicageCore) through the ear;
+/// this view only draws them. It is redrawn by an animation TimelineView
+/// at up to 30 frames a second, which only exists while the row is on
+/// screen (the listening phase). With the screen dimmed (always-on) or
+/// reduced motion on, the row is drawn at rest.
+struct ListeningMeterView: View {
+    let ear: WatchStandaloneEar
+
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The row's height, pt: the travel of the tallest rule.
+    static let rowHeight: CGFloat = 26
+    /// A gap between two bars, as a fraction of a bar's width (the
+    /// complication's MeterBars uses 0.6; a little more air here, as the
+    /// row has four times the bars).
+    static let gapRatio: CGFloat = 0.8
+    /// The level line under the row, pt.
+    static let levelHeight: CGFloat = 2
+    static let levelGap: CGFloat = 4
+    /// The ink's opacity (the nameplate's foot cap, PLATE_FOOT_OPACITY_MAX).
+    static let ink = VizDiscipline.plateFootOpacityMax
+
+    var body: some View {
+        let still = luminanceReduced || reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: still)) { _ in
+            let reading = still ? WatchMeterReading.rest() : ear.meterReading(nowMs: MonotonicClock.nowMs())
+            Canvas { context, size in
+                draw(reading, in: size, context: &context)
+            }
+        }
+        .frame(height: Self.rowHeight + Self.levelGap + Self.levelHeight)
+        .accessibilityElement()
+        .accessibilityLabel("音のメーター")
+    }
+
+    private func draw(_ reading: WatchMeterReading, in size: CGSize, context: inout GraphicsContext) {
+        let count = reading.rules.count
+        guard count > 0, size.width > 0 else { return }
+        let ink = Color.white.opacity(Self.ink)
+        let faint = Color.white.opacity(0.15)
+
+        let n = CGFloat(count)
+        let barWidth = size.width / (n + (n - 1) * Self.gapRatio)
+        let step = barWidth * (1 + Self.gapRatio)
+        let corner = barWidth * 0.3
+        let baseline = Self.rowHeight
+        let maxHeight = Double(Self.rowHeight)
+        // Base and tick on the phone's scale (3 px base, 2 px tick, 1 px gap).
+        let peakHeight = MeterConstants.peakHeight
+
+        var bars = Path()
+        var ticks = Path()
+        for i in 0..<count {
+            let x = CGFloat(i) * step
+            let height = CGFloat(meterRuleHeight(value: reading.rules[i], shape: 1, maxHeight: maxHeight))
+            bars.addRoundedRect(
+                in: CGRect(x: x, y: baseline - height, width: barWidth, height: height),
+                cornerSize: CGSize(width: corner, height: corner)
+            )
+            // A tick only where it stands clear of its bar; at rest the
+            // row is the bars alone.
+            guard reading.peaks[i] - reading.rules[i] > 0.02 else { continue }
+            let top = CGFloat(meterPeakTop(
+                peak: reading.peaks[i], baseline: Double(baseline), maxHeight: maxHeight, peakHeight: peakHeight
+            ))
+            ticks.addRect(CGRect(x: x, y: top, width: barWidth, height: CGFloat(peakHeight)))
+        }
+        context.fill(bars, with: .color(ink))
+        context.fill(ticks, with: .color(ink))
+
+        // The level line: a faint track and the followed level over it.
+        let lineY = baseline + Self.levelGap
+        let track = CGRect(x: 0, y: lineY, width: size.width, height: Self.levelHeight)
+        context.fill(Path(roundedRect: track, cornerRadius: Self.levelHeight / 2), with: .color(faint))
+        let level = CGFloat(min(max(reading.level, 0), 1))
+        if level > 0.005 {
+            let filled = CGRect(x: 0, y: lineY, width: size.width * level, height: Self.levelHeight)
+            context.fill(Path(roundedRect: filled, cornerRadius: Self.levelHeight / 2), with: .color(ink))
+        }
     }
 }

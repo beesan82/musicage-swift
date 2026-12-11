@@ -1,29 +1,34 @@
 import Foundation
 import MusicageCore
+import MusicageEar
 import Observation
-import ShazamKit
 import WidgetKit
 
 /// The watch's own ear (standalone spike, SPIKE.md §8.9): the wrist is no
-/// longer only a display for the phone. SHManagedSession records and
-/// matches on the watch itself, LRCLIB is fetched over the watch's own
-/// connection, and the current lyric line is followed locally.
+/// longer only a display for the phone. The watch records and matches on
+/// its own, LRCLIB is fetched over the watch's own connection, and the
+/// current lyric line is followed locally.
 ///
-/// Shape notes (API verified against Apple's SHManagedSession
-/// documentation and WWDC23 session 10051):
-/// - `SHManagedSession()` matches against the Shazam catalog; it performs
-///   all recording and signature generation itself and asks for the
-///   microphone on first use, presenting the app's
-///   NSMicrophoneUsageDescription. No AVAudioEngine plumbing here.
-/// - Results come from the `results` async sequence (continuous mode);
-///   `cancel()` stops recording and ends the sequence. A `.noMatch` is a
-///   transient miss — keep listening, exactly as the phone ear treats a
-///   nil-error didNotFind. The 20 s cap mirrors the phone's match timeout
-///   and applies to the first match only: when it fires with no song
-///   found we cancel, the sequence ends, and the run lands on `.noMatch`.
-/// - The match's media item is read exactly as the phone's EarListener
-///   reads it (shazamID / title / artist / predictedCurrentMatchOffset,
-///   falling back to matchOffset).
+/// The microphone (BRIEF16, 2026-12-11): the phone's EarListener, the same
+/// class and the same DSP. One AVAudioEngine tap feeds both the Shazam
+/// signature (SHSession, `startContinuousMatching`) and the analyzer
+/// (EarAnalyzer: 20 ms RMS + 3 bands), whose frames drive the listening
+/// meter. Until then the ear was SHManagedSession, which records by itself
+/// and exposes no levels: a meter beside it would have needed a second
+/// recorder on the one microphone, which nothing documents as supported.
+/// What the managed session did is kept, rule for rule:
+/// - The microphone permission is asked on first use with the app's
+///   NSMicrophoneUsageDescription (now by EarListener, through
+///   AVAudioApplication, instead of by the session).
+/// - Matching is continuous. A miss (a nil-error didNotFind) is not an
+///   error and listening goes on; an unreadable match is skipped. The
+///   20 s cap applies to the first match of a run, and only while no song
+///   is held; when it fires the run ends and lands on `.noMatch`.
+/// - The match is read the way EarListener always read it (shazamID /
+///   title / artist / predictedCurrentMatchOffset, falling back to
+///   matchOffset), stamped on MonotonicClock.
+/// - Matching starts with the run's first analysis frame: frames only
+///   flow once the engine runs, and matching needs a running engine.
 ///
 /// Following the line (SPIKE.md §8.10, the "line stops advancing" report):
 /// - The session is NOT cancelled at the first match. It stays in
@@ -67,6 +72,12 @@ import WidgetKit
 /// re-anchor and when the song is over — never for a line going by: the
 /// complication's timeline carries the lines (ComplicationSnapshot.swift
 /// in MusicageCore has the rules). Only strings and times are shared.
+///
+/// The listening meter (BRIEF16): while the wrist reads and holds no song,
+/// the face shows a row of bars that answers the room. The ear frames go
+/// into WatchListenMeter (MusicageCore), and the view's TimelineView asks
+/// for a reading each time it draws (`meterReading(nowMs:)`). Only the
+/// 0..1 levels are kept; no audio leaves EarListener.
 @MainActor
 @Observable
 final class WatchStandaloneEar {
@@ -92,8 +103,18 @@ final class WatchStandaloneEar {
     /// first match).
     private(set) var hearing = false
 
-    @ObservationIgnored private var session: SHManagedSession?
-    @ObservationIgnored private var runTask: Task<Void, Never>?
+    /// The microphone: one engine, one tap, matching and levels.
+    @ObservationIgnored private let listener = EarListener()
+    /// Bumped whenever a run starts or ends: a callback of an earlier run
+    /// (queued before the stop reached the listener) is dropped.
+    @ObservationIgnored private var runId: UInt64 = 0
+    /// Whether this run's matching has been started (at its first frame).
+    @ObservationIgnored private var matchStarted = false
+    /// The last detail EarListener gave about how matching went, shown
+    /// only if the run then fails (a timeout's note is not a failure).
+    @ObservationIgnored private var pendingMatchDetail: String?
+    /// The listening meter's state; fed per ear frame, read per draw.
+    @ObservationIgnored private var meter = WatchListenMeter()
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     /// The song being followed: track, timed lines, and the anchor rules.
     private let follow = LyricFollowSession()
@@ -120,7 +141,8 @@ final class WatchStandaloneEar {
     /// Writes "nothing playing" when the followed song's outro runs out.
     @ObservationIgnored private var songEndTask: Task<Void, Never>?
 
-    private static let matchTimeout: Duration = .seconds(20)
+    /// The cap on a run's first match, ms (the phone's match timeout).
+    private static let matchTimeoutMs: Double = 20_000
 
     // MARK: - On screen / off screen
 
@@ -201,27 +223,58 @@ final class WatchStandaloneEar {
     private func beginSession() {
         // The last door before the microphone: never off screen, whatever
         // asked.
-        guard session == nil, gate.mayListen(nowMs: MonotonicClock.nowMs()) else { return }
+        guard !hearing, gate.mayListen(nowMs: MonotonicClock.nowMs()) else { return }
         // With a song held the face keeps following it; without one the
         // face says it is listening (the last failure's small print stays
         // until a match clears it).
         if follow.track == nil { phase = .listening }
-        let session = SHManagedSession()
-        self.session = session
+        runId &+= 1
+        let run = runId
+        matchStarted = false
+        pendingMatchDetail = nil
+        meter.reset()
         hearing = true
-        runTask = Task { [weak self] in
-            await self?.run(session: session)
-        }
+        listener.start(
+            onFrame: { [weak self] frame in self?.received(frame, run: run) },
+            onError: { [weak self] code in self?.listenerFailed(code, run: run) }
+        )
     }
 
-    /// Stops the microphone session. The held song, its lines and a
+    /// Stops the microphone (engine, tap, matching; the audio session is
+    /// let go, so the indicator goes). The held song, its lines and a
     /// lyrics lookup in flight are left alone.
     private func closeSession() {
-        runTask?.cancel()
-        runTask = nil
-        session?.cancel()
-        session = nil
+        runId &+= 1
+        matchStarted = false
+        pendingMatchDetail = nil
+        listener.stop()
         hearing = false
+        meter.reset()
+    }
+
+    /// The run ended on its own (nothing matched in time, or it failed):
+    /// the microphone closes, and the next run waits `autoListenWaitMs`.
+    private func endRun() {
+        closeSession()
+        if phase == .listening { phase = .noMatch }
+        lastEndedAtMs = MonotonicClock.nowMs()
+        scheduleListening()
+    }
+
+    // MARK: - The listening meter
+
+    /// The meter at `nowMs` (MonotonicClock), stepped once: the view's
+    /// TimelineView calls this each time it draws the row.
+    func meterReading(nowMs: Double) -> WatchMeterReading {
+        meter.step(nowMs: nowMs)
+    }
+
+    /// Whether the face shows the listening meter: the wrist is reading
+    /// and holds no song yet. Not `.noMatch` (the microphone is closed
+    /// while the retry waits) and not `.resolving` (the song is settled;
+    /// the lyrics are on their way).
+    var showsListeningMeter: Bool {
+        phase == .listening && hearing
     }
 
     // MARK: - The face's lines
@@ -255,77 +308,101 @@ final class WatchStandaloneEar {
 
     // MARK: - The run
 
-    private func run(session: SHManagedSession) async {
-        await session.prepare()
+    // Every callback below runs on the main queue (EarListener's default
+    // callback queue) and carries the run it belongs to: a run that was
+    // closed in the meantime is over, whatever its queued callbacks say.
 
-        // The app may have left the screen while the session was being
-        // prepared: closeSession() cancelled it and let go of it. Reading
-        // `results` now would start the recording on a session nobody
-        // holds any more, and nothing could stop it.
-        guard !Task.isCancelled, self.session === session else {
-            session.cancel()
-            return
-        }
-
-        // The cap on the first match. Once a song is held the session
-        // keeps listening without a cap (later matches re-anchor).
-        let timeout = Task { [weak self] in
-            try? await Task.sleep(for: Self.matchTimeout)
-            guard !Task.isCancelled else { return }
-            self?.firstMatchTimedOut(session: session)
-        }
-        defer { timeout.cancel() }
-
-        for await result in session.results {
-            // A closed session (the app left the screen) supersedes this
-            // run. The cancel is repeated here so that a session this
-            // object no longer holds can never go on recording.
-            guard !Task.isCancelled, self.session === session else {
-                session.cancel()
-                return
-            }
-            switch result {
-            case .match(let match):
-                // The offset and the clock are read together: the
-                // predicted offset is "now" in the song.
-                guard let heard = Self.heardMatch(from: match) else {
-                    if follow.track == nil {
-                        diagnostic = "照合結果に曲情報がありませんでした"
-                    }
-                    continue
-                }
-                timeout.cancel()
-                handle(heard)
-            case .noMatch:
-                continue
-            case .error(let error, _):
-                let nsError = error as NSError
-                if follow.track == nil {
-                    // Nothing held: the run failed.
-                    diagnostic = "\(nsError.domain) \(nsError.code)"
-                    phase = .failed
-                }
-                // With a song held the face keeps following it by the
-                // clock; only the re-anchoring ends with the session.
-                session.cancel()
-            }
-        }
-
-        // The session ended on its own: nothing matched within the cap,
-        // or it failed. Wait, then listen again while the app is open.
-        guard !Task.isCancelled, self.session === session else { return }
-        self.session = nil
-        runTask = nil
-        hearing = false
-        if phase == .listening { phase = .noMatch }
-        lastEndedAtMs = MonotonicClock.nowMs()
-        scheduleListening()
+    /// One 20 ms analysis frame of `run`.
+    private func received(_ frame: EarFrame, run: UInt64) {
+        guard run == runId, hearing else { return }
+        let nowMs = MonotonicClock.nowMs()
+        meter.push(
+            WatchMeterFrame(
+                timestampMs: frame.hostTimeSeconds * 1_000,
+                rms: Double(frame.rms),
+                low: Double(frame.low),
+                mid: Double(frame.mid),
+                high: Double(frame.high)
+            ),
+            receivedAtMs: nowMs
+        )
+        // The engine runs (frames flow), so matching can start. The cap
+        // is for a run that holds no song; with one held the run listens
+        // without a cap, and its matches re-anchor.
+        guard !matchStarted else { return }
+        matchStarted = true
+        listener.startContinuousMatching(
+            firstMatchTimeoutMs: follow.track == nil ? Self.matchTimeoutMs : nil,
+            onMatch: { [weak self] match in self?.matched(match, run: run) },
+            onMatchError: { [weak self] code in self?.matchEnded(code, run: run) },
+            onMatchDiagnostic: { [weak self] detail in self?.noted(detail, run: run) }
+        )
     }
 
-    private func firstMatchTimedOut(session: SHManagedSession) {
-        guard self.session === session, follow.track == nil else { return }
-        // Ends the results sequence; the run lands on .noMatch.
-        session.cancel()
+    /// The microphone could not be had, or the engine stopped.
+    private func listenerFailed(_ code: EarListener.ErrorCode, run: UInt64) {
+        guard run == runId, hearing else { return }
+        switch code {
+        case .interrupted:
+            // As on the phone: the engine restarts itself when the
+            // interruption ends, and leaving the screen closes it anyway.
+            return
+        case .microphoneDenied:
+            failRun(detail: "マイクの使用が許可されていません")
+        case .audioSetupFailed:
+            failRun(detail: "マイクを開始できませんでした")
+        case .matchTimeout, .matchFailed, .invalidMatch:
+            // Match errors arrive through the match callbacks.
+            return
+        }
+    }
+
+    private func noted(_ detail: String, run: UInt64) {
+        guard run == runId else { return }
+        pendingMatchDetail = detail
+    }
+
+    /// Matching reported a problem. Only a real error (or no engine to
+    /// match on) fails the run; a timeout ends it as "nothing matched";
+    /// an unreadable match is skipped and matching goes on.
+    private func matchEnded(_ code: EarListener.ErrorCode, run: UInt64) {
+        guard run == runId, hearing else { return }
+        switch code {
+        case .invalidMatch:
+            if follow.track == nil {
+                diagnostic = "照合結果に曲情報がありませんでした"
+            }
+            pendingMatchDetail = nil
+        case .matchTimeout:
+            // Nothing matched within the cap: the run lands on .noMatch,
+            // and the last failure's small print is left as it was.
+            pendingMatchDetail = nil
+            endRun()
+        case .matchFailed, .audioSetupFailed, .microphoneDenied, .interrupted:
+            failRun(detail: pendingMatchDetail ?? code.rawValue)
+        }
+    }
+
+    /// The run failed. With no song held the face says so (with the
+    /// detail in the small print); with one held the face keeps following
+    /// it by the clock, and only the re-anchoring ends with the run.
+    private func failRun(detail: String) {
+        if follow.track == nil {
+            diagnostic = detail
+            phase = .failed
+        }
+        pendingMatchDetail = nil
+        endRun()
+    }
+
+    /// One match of `run`, as EarListener read it (first media item, its
+    /// Shazam ID, the predicted current offset with matchOffset as the
+    /// fallback, stamped on MonotonicClock — the basis of every anchor).
+    private func matched(_ match: EarMatch, run: UInt64) {
+        guard run == runId, hearing else { return }
+        pendingMatchDetail = nil
+        let track = Track(trackId: match.trackId, title: match.title, artist: match.artist)
+        handle(HeardMatch(track: track, offsetMs: match.currentOffsetMs, observedAtMs: match.matchedAtNativeMs))
     }
 
     /// One match as plain values. (Not named "Observation": that is the
@@ -334,22 +411,6 @@ final class WatchStandaloneEar {
         var track: Track
         var offsetMs: Double
         var observedAtMs: Double
-    }
-
-    /// The same reading of a match the phone's EarListener performs
-    /// (EarMatcher.swift): first media item, its Shazam ID, and the
-    /// predicted current offset with matchOffset as the fallback. The
-    /// stamp is MonotonicClock, the basis of every anchor.
-    private static func heardMatch(from match: SHMatch) -> HeardMatch? {
-        guard let item = match.mediaItems.first,
-              let trackId = item.shazamID, !trackId.isEmpty
-        else { return nil }
-        let predicted = item.predictedCurrentMatchOffset
-        let offsetSeconds = predicted.isFinite ? predicted : item.matchOffset
-        let observedAtMs = MonotonicClock.nowMs()
-        guard offsetSeconds.isFinite, offsetSeconds >= 0 else { return nil }
-        let track = Track(trackId: trackId, title: item.title ?? "", artist: item.artist ?? "")
-        return HeardMatch(track: track, offsetMs: offsetSeconds * 1_000, observedAtMs: observedAtMs)
     }
 
     /// One heard match, through the follower's rules.

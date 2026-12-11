@@ -128,8 +128,9 @@ public final class AutoRecognitionTrigger {
     }
 }
 
-/// The watch's button-less listening rule (its ear is one long
-/// SHManagedSession, not the phone's attempt-per-trigger): how long to
+/// The watch's button-less listening rule (its ear is one long continuous
+/// matching run — SHManagedSession until BRIEF16, EarListener since — not
+/// the phone's attempt-per-trigger): how long to
 /// wait before opening the microphone session, or nil when it must not be
 /// opened at all. An app that is on screen and not hearing starts at once;
 /// after a session that ended on its own (nothing matched in time, or an

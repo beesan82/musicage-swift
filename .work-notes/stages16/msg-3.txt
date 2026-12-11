@@ -1,0 +1,35 @@
+Watch: listen through EarListener and show a meter while reading
+
+BRIEF16, the owner's request (2026-12-11): while the watch app reads a
+song, before it settles, show a visualizer that answers the sound.
+
+The spike's watch bars (build 1) were the phone's levels sent over
+WatchConnectivity (WATCH.md: they moved with the iPhone's ear tab); the
+wrist never analysed sound itself. SHManagedSession records on its own
+and exposes no levels, and nothing documents a second recorder on the
+same microphone beside it. So the wrist now listens the phone's way:
+EarListener, one AVAudioEngine tap feeding both SHSession (continuous
+matching) and EarAnalyzer (20 ms RMS + 3 bands).
+
+Kept as it was: continuous matching with re-anchoring by
+LyricFollowSession, the 20 s cap on the first match of a run that holds
+no song and the 5 s wait before listening again, ListenPresenceGate
+(the microphone only while the app is in front; the engine stops and the
+audio session is let go when it is not), lyrics lookup and cache, and the
+complication snapshot. Callbacks carry their run, so a run closed by the
+gate ignores whatever it had queued. The microphone permission is now
+asked by EarListener with the same usage text.
+
+The face: in .listening only, under 聴き取り中, a row of 16 rounded bars
+(low left, high right, the phone's foot-meter maths, bars-bold peak
+ticks, the nameplate's ink) and a thin level line, redrawn up to 30 fps
+by a TimelineView while the row is up; at rest in always-on and under
+Reduce Motion. Not in .noMatch (the microphone is closed during the
+wait) nor once a song is matched. The phone-fed meter is not repeated
+while the wrist's row is up. The lyric screen and the complication are
+unchanged.
+
+The failure small print now reads "照合エラー: domain code".
+
+project.yml links MusicageEar into the watch target. WATCH.md records
+the change. Not compiled here (no Swift toolchain on this VM).

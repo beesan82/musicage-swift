@@ -1,0 +1,17 @@
+Ear: build for watchOS, continuous matching for the watch
+
+The watch's ear moves to EarListener (next commit), so MusicageEar
+declares watchOS 10 and EarListener / EarMatcher compile for iOS and
+watchOS (they were iOS-only; the macOS test host still skips them).
+
+startContinuousMatching(firstMatchTimeoutMs:...) is the watch's match,
+in place of SHManagedSession's `results`:
+- a match does not end the matching: the first one lifts the cap, the
+  session keeps streaming, and every later match is reported (the watch
+  re-anchors with LyricFollower's rules);
+- nil timeout: no cap (a run that already holds a song);
+- an unreadable match is reported as invalidMatch and matching goes on;
+- a ShazamKit error ends it with matchFailed, as before.
+
+startMatching is unchanged for the phone: the same timer, and a match or
+an invalid match ends it.

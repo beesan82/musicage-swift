@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(watchOS)
 import AVFoundation
 import Foundation
 import MusicageCore
@@ -30,6 +30,14 @@ import ShazamKit
 /// no audio samples leave this class: only EarFrame / EarMatch values and
 /// error codes. Matching sends only the ShazamKit fingerprint to Apple,
 /// exactly as the Expo app does.
+///
+/// The watch (BRIEF16, 2026-12-11) uses this class too, in place of
+/// SHManagedSession: the managed session records on its own and exposes no
+/// levels, so a meter beside it would need a second recorder on the same
+/// microphone. Here one tap feeds both. The watch matches with
+/// `startContinuousMatching` (the session keeps streaming after a match, as
+/// the managed session's `results` did); the phone's `startMatching` is
+/// unchanged.
 public final class EarListener {
   public enum ErrorCode: String {
     case microphoneDenied = "microphone_denied"
@@ -58,6 +66,9 @@ public final class EarListener {
   // Matching state (controlQueue only, as in the Expo module).
   private let matchSink = MatchSink()
   private var matching = false
+  /// The watch's mode: a match does not end the matching, and an
+  /// unreadable match is reported without ending it either.
+  private var continuous = false
   private var shazamSession: SHSession?
   private var sessionDelegate: EarSessionDelegate?
   private var matchTimer: DispatchWorkItem?
@@ -120,7 +131,29 @@ public final class EarListener {
       self.onMatch = onMatch
       self.onMatchError = onMatchError
       self.onMatchDiagnostic = onMatchDiagnostic
-      self.beginMatch(timeoutMs: timeoutMs)
+      self.beginMatch(timeoutMs: timeoutMs, continuous: false)
+    }
+  }
+
+  /// The watch's matching (it replaces SHManagedSession's `results`):
+  /// the session keeps streaming after a match and reports every later
+  /// one, so a held song can be re-anchored. `firstMatchTimeoutMs` caps
+  /// the wait for the first match only (`.matchTimeout`, matching ends);
+  /// nil means no cap. A match whose song or position cannot be read is
+  /// reported as `.invalidMatch` and matching goes on. A real ShazamKit
+  /// error ends it with `.matchFailed`, as in `startMatching`. The engine
+  /// must already be running via `start` (else `.audioSetupFailed`).
+  public func startContinuousMatching(
+    firstMatchTimeoutMs: Double?,
+    onMatch: @escaping (EarMatch) -> Void,
+    onMatchError: @escaping (ErrorCode) -> Void,
+    onMatchDiagnostic: ((String) -> Void)? = nil
+  ) {
+    controlQueue.async {
+      self.onMatch = onMatch
+      self.onMatchError = onMatchError
+      self.onMatchDiagnostic = onMatchDiagnostic
+      self.beginMatch(timeoutMs: firstMatchTimeoutMs, continuous: true)
     }
   }
 
@@ -295,7 +328,9 @@ public final class EarListener {
 
   // MARK: - Matching (controlQueue only, ported from the Expo module)
 
-  private func beginMatch(timeoutMs: Double) {
+  /// `timeoutMs` nil: no timer (continuous matching with a song already
+  /// held). A non-nil value behaves exactly as it always did.
+  private func beginMatch(timeoutMs: Double?, continuous: Bool) {
     guard !matching else { return }
     guard let engine, engine.isRunning else {
       emitMatchDiagnostic("照合を開始できませんでした（エンジン停止中）")
@@ -309,8 +344,10 @@ public final class EarListener {
     shazamSession = shazam
     sessionDelegate = delegate
     matching = true
+    self.continuous = continuous
     matchSink.set(shazam)
 
+    guard let timeoutMs else { return }
     let timer = DispatchWorkItem { [weak self] in
       guard let self, self.matching else { return }
       self.endMatch()
@@ -326,6 +363,7 @@ public final class EarListener {
     matchTimer?.cancel()
     matchTimer = nil
     matching = false
+    continuous = false
     matchSink.set(nil)
     shazamSession?.delegate = nil
     shazamSession = nil
@@ -364,7 +402,14 @@ public final class EarListener {
 
     controlQueue.async {
       guard self.matching, let current = self.shazamSession, ObjectIdentifier(current) == sessionId else { return }
-      self.endMatch()
+      if self.continuous {
+        // The watch: the first match lifts the cap, and the session goes
+        // on streaming so that later matches can re-anchor the song.
+        self.matchTimer?.cancel()
+        self.matchTimer = nil
+      } else {
+        self.endMatch()
+      }
       guard let onMatch = self.onMatch else { return }
       self.callbackQueue.async { onMatch(result) }
     }
@@ -388,7 +433,9 @@ public final class EarListener {
 
   private func finishInvalidMatch(sessionId: ObjectIdentifier) {
     guard matching, let current = shazamSession, ObjectIdentifier(current) == sessionId else { return }
-    endMatch()
+    // Continuous (the watch): one unreadable answer is a miss, not the
+    // end — SHManagedSession's loop skipped such a match and listened on.
+    if !continuous { endMatch() }
     emitMatchDiagnostic("照合結果の位置を読めませんでした")
     emitMatchError(.invalidMatch)
   }

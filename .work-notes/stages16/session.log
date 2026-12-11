@@ -1,0 +1,27 @@
+Warning: this sign-in ends between 2026-12-15 and 2026-12-18 (in 5 days at the earliest). Renewing it does not move those dates. Run claude auth login before then, or use claude setup-token for unattended jobs.
+BRIEF16 の実装は終わりましたが、コンパイルもテストも実行していません（この VM には Swift が無いので、確認は Codemagic で）。変更は作業ツリーに残してあり、コミットはしていません。
+
+**調査の結論**
+- スパイク期の Watch の bars は、「競合で外した」のでも「製品化で落とした」のでもありませんでした。もともと iPhone の耳から送られた値で動いていて、腕で音を解析したことは一度もありません。根拠は reflog のコミット件名「meters move with iPhone ear」、WATCH.md の実機確認の記録、SPIKE.md §8.9「単体モードにメーターは無い」の3つです。
+- SHManagedSession と AVAudioEngine のタップが同時に動くかは確かめられていません。並べて動くと書いた Apple の資料も見つかりませんでした。そこで、Watch の耳を iPhone と同じ `EarListener` に替え、1本のタップから照合（SHSession）と解析（EarAnalyzer）の両方へ流す形にしました。
+- 使っている AVAudioSession・AVAudioEngine の入力・SHSession の API は、どれも watchOS で使えることを Apple のドキュメントで確認しました。
+
+**実装**
+- **出る場所：** バーは読み取り中（`.listening`）だけで、「聴き取り中」の下に出ます。縦バー16本（左が低域、右が高域）にピークの目盛りと音量の細い線をつけ、計算式は iPhone の足元 bars と同じです。
+- **出さない場所：** `.noMatch` は 5 秒の待ちの間マイクを閉じているので出しません。`.resolving` は曲が確定した後なので出しません。
+- **Core に置いた部分：** 値の計算は `WatchListenMeter` に置き、テストを14件書きました。期待値は手で計算して確かめてあります。
+- **保った挙動：** 連続照合と再アンカー、最初の照合の 20 秒打ち切りと 5 秒後の聞き直し、存在ゲート、歌詞追従、コンプリケーションへの発行です。歌詞画面とコンプリケーションのコードには触れていません。
+- **変わったこと：**
+  - 照合失敗の小行が「照合エラー: ドメイン コード」の形になりました。
+  - 腕のメーターが出ている間は、iPhone から届くメーターを重ねて出しません。
+
+**残っている懸念**
+- SHSession にバッファを流し続けた時、同じ曲の照合をどのくらいの間隔で返すかは分かりません。返さなければ、曲の途中のずれが直らなくなります。
+- 実機で確かめたいのは、特にバーが音で動くか、認識が今まで通り効くか、文字盤に戻るとマイク表示が消えるか、の3点です。全部の確認項目は報告に書きました。
+
+**この先の作業**
+- `sh .work-notes/stages16/commit-stages16.sh` で3コミットに分かれます（push はしません）。stages15 のスクリプトが未実行なら、そちらを先に回してください。
+- 新しい耳で認識が悪くなった時は、3つ目の Watch 側のコミットだけを戻せば元の SHManagedSession の版に戻ります。1つ目と2つ目は iPhone の動きを変えません。
+- このセッションでは git も python も承認待ちで使えなかったので、スクリプトの構文チェック（`sh -n`）も回していません。
+
+報告：`.work-notes/REPORT16.md`

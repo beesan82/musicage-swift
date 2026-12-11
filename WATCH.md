@@ -41,7 +41,7 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 
 | 側 | ファイル | 役割 |
 | --- | --- | --- |
-| Watch | `Watch/WatchStandaloneEar.swift` | 単体の耳。SHManagedSession で録音・照合（watchOS 10+、録音と署名生成はセッション側が担い、マイク許可もセッションがアプリの用途説明文で求める）。`results` の連続モードで聞き取り、一時的な noMatch は聞き取り継続、20秒で打ち切り（iPhone 側の照合タイムアウトと同じ）。当たれば media item を iPhone の EarListener と同じ読み方で取り出し、MusicageCore の LrclibClient で歌詞を引き、resolveLyrics＋歌詞時計で現在行を 250ms ごとに追う |
+| Watch | `Watch/WatchStandaloneEar.swift` | 単体の耳（2026-12-11 から EarListener に変更、下記）。SHManagedSession で録音・照合（watchOS 10+、録音と署名生成はセッション側が担い、マイク許可もセッションがアプリの用途説明文で求める）。`results` の連続モードで聞き取り、一時的な noMatch は聞き取り継続、20秒で打ち切り（iPhone 側の照合タイムアウトと同じ）。当たれば media item を iPhone の EarListener と同じ読み方で取り出し、MusicageCore の LrclibClient で歌詞を引き、resolveLyrics＋歌詞時計で現在行を 250ms ごとに追う |
 | Watch | `Watch/WatchContentView.swift` | 単体が動いている／結果を持っている間は単体側を優先表示（状態・曲名・現在行＋次行・診断の小行）。単体が待機のときは従来の iPhone フィード（歌詞行／曲名／メーター）がフォールバックで残る。「腕で読み取る」ボタンで開始、「止める」で中断、「閉じる」で結果を捨てて iPhone 表示へ |
 | Watch | `Watch/MusicageWatch.entitlements` | iPhone 側（§8.8）と同じく `com.apple.developer.shazamkit` を Watch ターゲットにも宣言。Watch 側 App ID の App Service 有効化とセットで要る |
 | Core | `Packages/MusicageCore` | watchOS 10 をプラットフォームに追加し、Watch ターゲットがリンク。現在行＋次行の窓（`Sync/LyricWindow.swift`）を追加（空テキスト行＝間奏を読み飛ばす小画面向け規則、単体テストつき） |
@@ -69,9 +69,16 @@ Apple Watch SE 3 の腕で MUSICAGE の状態（曲名・歌詞の現在行・�
 - 上の表の `Watch/MusicageWatch.entitlements` から `com.apple.developer.shazamkit` を外した（iPhone 側の `App/MusicageSpike/MusicageSpike.entitlements` からも）。再発行したプロファイルにはこのキーが載らず、宣言していると手動署名のアーカイブが止まる。
 - ShazamKit を使う許可は、両 App ID（`com.musicage.app.swift` と `.watchkitapp`）で ShazamKit App Service を有効にしておくことで得る。これは今までどおり要る。
 
+2026-12-11 の変更（BRIEF16：読み取り中のビジュアライザー）：
+- 腕の耳を SHManagedSession から、iPhone と同じ `EarListener`（MusicageEar）に替えた。AVAudioEngine の1本のタップから、ShazamKit の署名照合（SHSession、`startContinuousMatching`）と解析（EarAnalyzer：20ms ごとの RMS と3帯域）の両方へ流す。理由：SHManagedSession は自分で録音してレベルを出さないので、メーターを足すには同じマイクに2つ目の録音を並べることになり、それが動くと書いた資料が無い。
+- 保った挙動：連続照合（最初の照合で止めず、後続の照合で再アンカー）、最初の照合だけ 20 秒で打ち切って 5 秒後に聞き直す、存在ゲート（前面の時だけマイクを開け、文字盤に戻ったら閉じる）、歌詞追従、コンプリケーションへのスナップショット発行。マイクの許可は EarListener が同じ用途説明文で求める。
+- 読み取り中（`.listening`）だけ、「聴き取り中」の下に帯域メーターを出す。16本の縦バー（左が低域・中央が中域・右が高域、iPhone の足元 bars と同じ式）にピークの目盛りと、全体の音量（RMS）の細い線。値の計算は `WatchListenMeter`（MusicageCore、単体テストつき）。`.noMatch` の 5 秒待ちはマイクを閉じているので出さない。`.resolving` 以降（曲が決まった後）も出さない。
+- 腕のメーターが出ている間は、iPhone フィードのメーターは重ねて出さない。
+- 照合失敗の小行は「照合エラー: ドメイン コード」の形になった（以前は「ドメイン コード」だけ）。
+
 割り切り（スパイクの範囲）：
 - 前面で開いている間だけ聞き取れる。手首を下ろしてアプリが止まれば照合は止まり、最後の状態が画面に残る（従来の保持仕様と同じ）。
-- 単体モードに音のメーターは無い（SHManagedSession は帯域レベルを公開しない）。メーターは iPhone フィード側だけ。
+- ~~単体モードに音のメーターは無い（SHManagedSession は帯域レベルを公開しない）。メーターは iPhone フィード側だけ。~~ 2026-12-11 に解消（上記）。
 - 歌詞は毎回 LRCLIB へ引きに行く（キャッシュなし）。オフセットは照合結果の predictedCurrentMatchOffset を使うので、曲の途中からでも現在行に同期する想定。
 - 単体の結果はアプリが終了すると消える（永続化なし）。
 

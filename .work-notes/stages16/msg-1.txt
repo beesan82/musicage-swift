@@ -1,0 +1,23 @@
+Core: the watch's listening meter
+
+BRIEF16: while the watch app reads a song and has not settled on one, it
+shows a row of bars that answers the room. WatchListenMeter holds the
+pure part, so it is tested without a watch:
+
+- push(frame, receivedAtMs:), per 20 ms ear frame: band and RMS
+  envelopes with the stage's attack 20 ms / release 150 ms (step capped
+  at 100 ms), and the beat engine's silence rule (level under
+  BeatConstants.silenceRms for 500 ms; a room not heard yet is silent).
+- step(nowMs:), per drawn frame: the phone's foot-meter maths
+  (meterTarget through vizReading, meterFollow, meterBandAt with the
+  fixed meterShape, meterPeaksFrame for bars-bold's ticks) over 16 rules,
+  plus a level line on the same follower. No frame for 200 ms counts as
+  silence, so a closed microphone settles the row instead of freezing it.
+
+Only 0..1 levels pass through; no audio. WatchMeterTests: 14 cases
+(envelope rise/fall and broken input, rest, first draw, low left / high
+right, following, reach bounds, peak hold, silence hold, quiet start,
+stale frames, reset). Not run here (no Swift toolchain on this VM).
+
+autoListenWaitMs's comment no longer names SHManagedSession as the
+watch's ear.
