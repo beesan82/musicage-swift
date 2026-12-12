@@ -165,9 +165,13 @@ struct WatchContentView: View {
                 // Where the clock believes the song is. Small print for
                 // the device check: it starts at the heard offset and
                 // counts on, whatever the lines above do.
-                Text(songPositionLabel(positionMs: positionMs))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .bottom, spacing: 8) {
+                    Text(songPositionLabel(positionMs: positionMs))
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    ListeningMeterView(ear: ear, compact: true)
+                }
             }
         }
     }
@@ -262,8 +266,7 @@ struct WatchContentView: View {
     }
 }
 
-/// The listening meter (BRIEF16): while the wrist reads and holds no song,
-/// a row of bars answers the room under the "聴き取り中" words.
+/// The wrist meter appears under "聴き取り中" and beside the timed lyric position.
 ///
 /// The look joins the two meters it descends from. The row is the phone's
 /// foot meter (BandMeter.swift): the low band at the left, the mid in the
@@ -278,16 +281,17 @@ struct WatchContentView: View {
 /// The numbers come from WatchListenMeter (MusicageCore) through the ear;
 /// this view only draws them. It is redrawn by an animation TimelineView
 /// at up to 30 frames a second, which only exists while the row is on
-/// screen (the listening phase). With the screen dimmed (always-on) or
+/// screen. With the screen dimmed (always-on) or
 /// reduced motion on, the row is drawn at rest.
 struct ListeningMeterView: View {
     let ear: WatchStandaloneEar
+    var compact = false
 
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The row's height, pt: the travel of the tallest rule.
-    static let rowHeight: CGFloat = 26
+    private var rowHeight: CGFloat { compact ? 12 : 26 }
     /// A gap between two bars, as a fraction of a bar's width (the
     /// complication's MeterBars uses 0.6; a little more air here, as the
     /// row has four times the bars).
@@ -303,15 +307,15 @@ struct ListeningMeterView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: still)) { _ in
             let reading = still ? WatchMeterReading.rest() : ear.meterReading(nowMs: MonotonicClock.nowMs())
             Canvas { context, size in
-                draw(reading, in: size, context: &context)
+                draw(reading, in: size, context: context)
             }
         }
-        .frame(height: Self.rowHeight + Self.levelGap + Self.levelHeight)
+        .frame(height: rowHeight + (compact ? 0 : Self.levelGap + Self.levelHeight))
         .accessibilityElement()
         .accessibilityLabel("音のメーター")
     }
 
-    private func draw(_ reading: WatchMeterReading, in size: CGSize, context: inout GraphicsContext) {
+    private func draw(_ reading: WatchMeterReading, in size: CGSize, context: GraphicsContext) {
         let count = reading.rules.count
         guard count > 0, size.width > 0 else { return }
         let ink = Color.white.opacity(Self.ink)
@@ -321,8 +325,8 @@ struct ListeningMeterView: View {
         let barWidth = size.width / (n + (n - 1) * Self.gapRatio)
         let step = barWidth * (1 + Self.gapRatio)
         let corner = barWidth * 0.3
-        let baseline = Self.rowHeight
-        let maxHeight = Double(Self.rowHeight)
+        let baseline = rowHeight
+        let maxHeight = Double(rowHeight)
         // Base and tick on the phone's scale (3 px base, 2 px tick, 1 px gap).
         let peakHeight = MeterConstants.peakHeight
 
@@ -337,13 +341,14 @@ struct ListeningMeterView: View {
             )
             // A tick only where it stands clear of its bar; at rest the
             // row is the bars alone.
-            guard reading.peaks[i] - reading.rules[i] > 0.02 else { continue }
+            guard !compact, reading.peaks[i] - reading.rules[i] > 0.02 else { continue }
             let top = CGFloat(meterPeakTop(
                 peak: reading.peaks[i], baseline: Double(baseline), maxHeight: maxHeight, peakHeight: peakHeight
             ))
             ticks.addRect(CGRect(x: x, y: top, width: barWidth, height: CGFloat(peakHeight)))
         }
         context.fill(bars, with: .color(ink))
+        guard !compact else { return }
         context.fill(ticks, with: .color(ink))
 
         // The level line: a faint track and the followed level over it.
