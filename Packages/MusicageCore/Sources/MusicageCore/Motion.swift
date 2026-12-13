@@ -349,6 +349,25 @@ public enum Motion {
         return periodMs > 0 ? min(natural, periodMs) : natural
     }
 
+    /// The display-time check from Expo's fitGuard: give up a named exit
+    /// first, then use a whole-line fade or cut if the motion still runs long.
+    public static func fittedDirection(
+        _ direction: LineDirection, glyphCount: Int, periodMs: Double, displayMs: Double?
+    ) -> LineDirection {
+        guard let displayMs else { return direction }
+        var fitted = direction
+        let limit = 0.92 * max(0, displayMs)
+        func overBudget() -> Bool {
+            let enter = entranceDurationMs(fitted.entrance, glyphCount: glyphCount, periodMs: periodMs)
+            let exit = exitDurationMs(fitted.entrance, glyphCount: glyphCount, periodMs: periodMs, exit: fitted.exit)
+            return enter + exit > limit
+        }
+        if fitted.exit != .auto && overBudget() { fitted.exit = .auto }
+        if fitted.entrance != .fade && fitted.entrance != .cut && overBudget() { fitted.entrance = .fade }
+        if fitted.entrance != .cut && overBudget() { fitted.entrance = .cut }
+        return fitted
+    }
+
     /// When the recognition drop lands: the first beat head at or after the
     /// fire time. Without a grid, with low confidence, or when the head is
     /// further than dropMaxWaitMs away, the drop lands at once.

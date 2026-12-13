@@ -30,6 +30,60 @@ final class DirectionTests: XCTestCase {
         XCTAssertNotEqual(a.lines.map(\.entrance), c.lines.map(\.entrance))
     }
 
+    func testEntranceBudget() {
+        var line = directSongByRules(lines: ["かな"], seed: "19").lines[0]
+        line.entrance = .trace
+        func fit(_ ms: Double?, glyphCount: Int = 20, periodMs: Double = 0) -> LineDirection {
+            Motion.fittedDirection(line, glyphCount: glyphCount, periodMs: periodMs, displayMs: ms)
+        }
+        XCTAssertEqual(fit(nil).entrance, .trace)
+        XCTAssertEqual(fit(1000).entrance, .fade)
+        XCTAssertEqual(fit(500).entrance, .cut)
+        XCTAssertEqual(fit(0).entrance, .cut)
+        line.entrance = .fade
+        line.exit = .condense
+        XCTAssertEqual(fit(700).exit, .auto)
+        XCTAssertEqual(fit(700).entrance, .fade)
+        XCTAssertEqual(fit(1000).exit, .condense)
+        line.entrance = .rise
+        line.exit = .auto
+        // 420 ms entrance + 155 ms beat-capped exit = 92% of 625 ms.
+        XCTAssertEqual(fit(625, periodMs: 155).entrance, .rise)
+        XCTAssertEqual(fit(624, periodMs: 155).entrance, .fade)
+        line.entrance = .slide
+        XCTAssertEqual(fit(1000, glyphCount: 10).entrance, .fade)
+        XCTAssertEqual(fit(1000, glyphCount: 10, periodMs: 200).entrance, .slide)
+    }
+
+    func testStrongEntrancesStayWithFirstKime() {
+        let peaks: Set<Entrance> = [.drop, .gather, .kakejiku, .print]
+        let calm: Set<Entrance> = [.cut, .fade, .rise, .trace, .print, .slide, .trackIn, .trackOut]
+        for seed in 0..<64 {
+            let d = directSongByRules(lines: ["かな！中", "ためし！", "つぎ!", "", "また！"], seed: String(seed))
+            XCTAssertTrue(calm.contains(d.lines[0].entrance))
+            XCTAssertTrue(peaks.contains(d.lines[1].entrance))
+            XCTAssertTrue(calm.contains(d.lines[2].entrance))
+            XCTAssertTrue(peaks.contains(d.lines[4].entrance))
+            XCTAssertFalse(d.lines.contains { $0.entrance == .scatter })
+        }
+    }
+
+    func testLongOrdinaryLinesExcludeTracking() {
+        let texts = ["あいうえおかきくけこさしすせそ", "たちつてとなにぬねのはひふへほ"]
+        for seed in 0..<64 {
+            let lines = directSongByRules(lines: texts, seed: String(seed)).lines
+            XCTAssertFalse(lines.contains { $0.entrance == .trackIn || $0.entrance == .trackOut })
+        }
+    }
+
+    func testLongLatinLineKeepsLatinEntrancePreferences() {
+        let preferred: Set<Entrance> = [.slide, .cut, .rise]
+        for seed in 0..<64 {
+            let line = directSongByRules(lines: ["synthetic text sample number twenty"], seed: String(seed)).lines[0]
+            XCTAssertTrue(preferred.contains(line.entrance))
+        }
+    }
+
     func testBudgetsHold() {
         let direction = directSongByRules(lines: lines, seed: "だれか/なにか")
         XCTAssertLessThanOrEqual(Set(direction.lines.map(\.font)).count, 2)
@@ -54,7 +108,7 @@ final class DirectionTests: XCTestCase {
         for i in [3, 5] {
             XCTAssertEqual(direction.lines[i].hold, .pulse, "line \(i)")
             XCTAssertEqual(direction.lines[i].placement, .center, "line \(i)")
-            XCTAssertTrue([Entrance.drop, .gather, .print, .fade].contains(direction.lines[i].entrance), "line \(i)")
+            XCTAssertTrue([Entrance.drop, .gather, .kakejiku, .print, .fade].contains(direction.lines[i].entrance), "line \(i)")
             XCTAssertTrue(direction.lines[i].ornament == .frame || direction.lines[i].ornament == .circle, "line \(i)")
         }
         XCTAssertFalse(direction.lines[1].accent)

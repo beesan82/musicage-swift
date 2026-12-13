@@ -397,11 +397,17 @@ final class StageRenderer {
               schedule.index >= 0, schedule.index < lines.count,
               schedule.index < direction.lines.count
         else { return }
-        let lineDirection = direction.lines[schedule.index]
-        let identity = "\(lines[schedule.index].text)|\(schedule.index)|\(schedule.startedAtMs)|\(settings.sizeScale)"
+        let line = lines[schedule.index]
+        let identity = "\(line.text)|\(schedule.index)|\(schedule.startedAtMs)|\(settings.sizeScale)"
 
         if current?.identity != identity {
             let periodMs = model.latestBeat.periodMs ?? 0
+            let displayMs: Double? = schedule.index + 1 < lines.count
+                ? max(0, lines[schedule.index + 1].startMs - line.startMs) : nil
+            let glyphCount = line.text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+            let lineDirection = Motion.fittedDirection(
+                direction.lines[schedule.index], glyphCount: glyphCount, periodMs: periodMs, displayMs: displayMs
+            )
             if let old = current {
                 // The exit's length, read once as it begins; a named exit
                 // (proof-delete, condense) runs its own length.
@@ -450,7 +456,7 @@ final class StageRenderer {
             // A furin line also leaves room above it for its thread.
             let inner = lineDirection.hold == .furin ? LineParts.furinArea(ornamentArea) : ornamentArea
             let scene = builder.lineScene(
-                text: lines[schedule.index].text,
+                text: line.text,
                 direction: lineDirection,
                 viewportWidth: viewport.width * settings.sizeScale,
                 area: inner
@@ -493,9 +499,7 @@ final class StageRenderer {
             }
             // Lines play in real time, so the next line's song-time
             // distance from this one is also its stage-time distance.
-            let endsAt: Double? = schedule.index + 1 < lines.count
-                ? schedule.startedAtMs + (lines[schedule.index + 1].startMs - lines[schedule.index].startMs)
-                : nil
+            let endsAt = displayMs.map { schedule.startedAtMs + $0 }
             let ranks = emphasisOrders(scene.glyphs.map(\.emphasized))
             // The arriving line's hole opens with its entrance (decision 6,
             // M3; LyricStage.tsx arrivingHole); at once under reduced motion.

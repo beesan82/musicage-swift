@@ -9,8 +9,9 @@ import Foundation
 public let entrancePool: [Entrance] = [.cut, .drop, .rise, .scatter, .trace, .fade, .print, .gather, .slide]
 private let holdPool: [Hold] = [.still, .pulse, .drift, .shake, .breathe]
 private let placementPool: [Placement] = [.topRight, .bottomLeft, .center, .topLeft, .bottomRight]
-/// The entrances that make a 決め: offered first to a returning line.
-private let peakEntrances: [Entrance] = [.drop, .gather, .print]
+/// Supported entrances offered first to a 決め at the start of a run.
+private let peakEntrances: [Entrance] = [.drop, .gather, .kakejiku, .print]
+private let calmEntrances: [Entrance] = [.cut, .fade, .rise, .print, .trace, .slide, .trackIn, .trackOut]
 /// A returning line's mark; the same text always draws the same one.
 private let signatureOrnaments: [Ornament] = [.frame, .circle]
 
@@ -21,6 +22,7 @@ public let minAccentRepeats = 2
 private let xlShortLength = 4
 private let xlPeakLength = 8
 private let longLength = 20
+private let trackMaxLength = 14
 private let flipLength = 14
 /// How many shown lines back an entrance is not repeated.
 public let entranceMemory = 2
@@ -94,8 +96,8 @@ private struct FontLimiter {
 /// The entrances a line's character asks for first.
 private func characterEntrances(chars: [DirectionChar], text: String) -> [Entrance] {
     if isExclaim(text) { return [.drop, .cut, .slide] }
-    if chars.count > longLength { return [.slide, .print, .fade] }
     if ratio(chars, isAsciiAlnum) >= 0.5 { return [.slide, .cut, .rise] }
+    if chars.count > longLength { return [.slide, .print, .fade] }
     if ratio(chars, isHan) >= kanjiMinchoRatio { return [.print, .trace, .fade] }
     return []
 }
@@ -186,9 +188,11 @@ public func directSongByRules(lines: [String], seed: String) -> SongDirection {
     let xl = xlLines(shapes: shapes)
     var fonts = FontLimiter()
     var shown: [Shown] = []
+    var previousKime = false
 
     let result: [LineDirection] = shapes.enumerated().map { i, shape in
         guard let shape else {
+            previousKime = false
             let emptyFont = fonts.limit(.gothic)
             return LineDirection(
                 font: emptyFont, weight: .regular, size: .xs, orientation: .vertical,
@@ -233,18 +237,21 @@ public func directSongByRules(lines: [String], seed: String) -> SongDirection {
             orientation = run && length <= flipLength ? .horizontal : .vertical
         }
 
-        // Entrance: a returning line's 決め first, then what the line's
-        // character asks for, then the whole vocabulary; never one of the
-        // last two shown.
+        // Use the promote-mode kime gates for the supported entrances.
+        let kime = shape.chorusHead || returning || text.hasSuffix("!") || text.hasSuffix("！")
         let recent = shown.suffix(entranceMemory).map(\.entrance)
-        let calm = length > longLength
-        let candidates: [Entrance] =
-            (returning ? rotated(peakEntrances, key: "\(text):peak") : [])
-            + rotated(characterEntrances(chars: chars, text: text), key: "\(seed):\(i):prefer")
-            + rotated(entrancePool, key: "\(seed):\(i):entrance")
-        let entrance = candidates.first { e in
-            !recent.contains(e) && !(calm && (e == .scatter || e == .gather))
-        } ?? .fade
+        let peaks = peakEntrances.filter { e in
+            if e == .gather { return length <= longLength }
+            if e == .kakejiku { return orientation == .vertical || length > longLength }
+            return true
+        }
+        let calm = calmEntrances.filter { length <= trackMaxLength || ($0 != .trackIn && $0 != .trackOut) }
+        let preferred = characterEntrances(chars: chars, text: text).filter { calm.contains($0) }
+        let candidates = (kime && !previousKime ? rotated(peaks, key: "\(text):peak") : [])
+            + rotated(preferred, key: "\(seed):\(i):prefer")
+            + rotated(calm, key: "\(seed):\(i):entrance")
+        let entrance = candidates.first { !recent.contains($0) } ?? .fade
+        previousKime = kime
 
         let hold: Hold = returning
             ? .pulse
