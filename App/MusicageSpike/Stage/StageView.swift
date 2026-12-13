@@ -19,15 +19,7 @@ struct StageView: View {
     @State private var renderer = StageRenderer()
     @State private var controls = TransientControls()
     @State private var settingsVisible = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-
-    /// Reduce Motion as the stage applies it: the system's, unless the
-    /// development switch says to draw as if it were off (BRIEF15; the
-    /// Expo app never reads the system setting at all).
-    private var stageReduceMotion: Bool {
-        reduceMotion && !model.ignoreSystemReduceMotion
-    }
 
     var body: some View {
         let theme = chromeTheme(palette: model.direction?.palette ?? .defaultPalette)
@@ -44,8 +36,7 @@ struct StageView: View {
                             in: &context,
                             size: size,
                             insets: geo.safeAreaInsets,
-                            date: timeline.date,
-                            reduceMotion: stageReduceMotion
+                            date: timeline.date
                         )
                     }
                 }
@@ -60,7 +51,7 @@ struct StageView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
                     let drift = burnInDrift(
                         timeSeconds: timeline.date.timeIntervalSinceReferenceDate,
-                        reducedMotion: stageReduceMotion
+                        reducedMotion: false
                     )
                     ZStack {
                         VStack(spacing: 0) {
@@ -68,7 +59,7 @@ struct StageView: View {
                                 .padding(.top, geo.safeAreaInsets.top)
                             Spacer()
                             // Up in 0.18 s, away in 0.32 s, touchable only
-                            // while shown; no fade under reduced motion.
+                            // while shown.
                             ControlsStackView(
                                 model: model,
                                 theme: theme,
@@ -80,9 +71,7 @@ struct StageView: View {
                             .opacity(controls.phase == .shown ? 1 : 0)
                             .allowsHitTesting(controls.phase == .shown)
                             .animation(
-                                reduceMotion
-                                    ? nil
-                                    : .linear(duration: (controls.phase == .shown ? controlsEnterMs : controlsLeaveMs) / 1_000),
+                                .linear(duration: (controls.phase == .shown ? controlsEnterMs : controlsLeaveMs) / 1_000),
                                 value: controls.phase
                             )
                         }
@@ -96,7 +85,7 @@ struct StageView: View {
                     VStack {
                         HStack {
                             StageDiagnosticOverlay(
-                                model: model, renderer: renderer, reduceMotion: stageReduceMotion
+                                model: model, renderer: renderer
                             )
                             Spacer()
                         }
@@ -141,10 +130,6 @@ struct StageView: View {
         // closing it starts the hold time over.
         .onChange(of: settingsVisible) {
             controls.setPinned(settingsVisible, nowMs: MonotonicClock.nowMs())
-        }
-        // Under reduced motion there is no `leaving` phase.
-        .onChange(of: reduceMotion, initial: true) {
-            controls.leaveMs = reduceMotion ? 0 : controlsLeaveMs
         }
         .sheet(isPresented: $settingsVisible) {
             SettingsView(settings: settings, theme: theme, model: model, stageDiagnostic: renderer.clockDiagnostic)

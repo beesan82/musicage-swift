@@ -122,6 +122,8 @@ public struct MotionInput: Sendable {
     public var exiting: Bool
     /// How the line leaves; only read while `exiting`.
     public var exit: LineExit
+    /// Exit length captured at handover so a new tempo cannot change an active exit.
+    public var leavingMs: Double?
     /// Where the glyph starts a `track-in` / `track-out` entrance, px from
     /// home (LineParts.withLineParts). 0 otherwise.
     public var trackX: Double
@@ -155,6 +157,7 @@ public struct MotionInput: Sendable {
         anticipationMs: Double = 0,
         exiting: Bool = false,
         exit: LineExit = .auto,
+        leavingMs: Double? = nil,
         trackX: Double = 0,
         trackY: Double = 0,
         emX: Double = 0,
@@ -182,6 +185,7 @@ public struct MotionInput: Sendable {
         self.anticipationMs = anticipationMs
         self.exiting = exiting
         self.exit = exit
+        self.leavingMs = leavingMs
         self.trackX = trackX
         self.trackY = trackY
         self.emX = emX
@@ -360,7 +364,9 @@ public enum Motion {
     static func exitTransform(_ input: MotionInput) -> GlyphTransform {
         if input.elapsedMs < 0 { return .identity }
         let exit = input.exit
-        let duration = exitDurationMs(input.entrance, glyphCount: input.glyphCount, periodMs: input.periodMs, exit: exit)
+        let duration = input.leavingMs ?? exitDurationMs(
+            input.entrance, glyphCount: input.glyphCount, periodMs: input.periodMs, exit: exit
+        )
         if duration <= 0 { return GlyphTransform(opacity: 0) }
         if exit == .proofDelete {
             // Struck out from the head of the line: the glyph stays put and

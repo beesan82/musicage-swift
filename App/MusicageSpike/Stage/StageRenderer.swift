@@ -67,7 +67,7 @@ final class StageRenderer {
         var sizePx: Double
         var startedAtMs: Double
         var anchorMs: Double?
-        var isDropLine: Bool
+        var entrance: Entrance
         var seed: Double
         /// When the line ends on the stage clock: its start plus the next
         /// line's song-time distance (LyricStage.tsx lineEndsAtMs); nil on
@@ -224,9 +224,10 @@ final class StageRenderer {
         in context: inout GraphicsContext,
         size: CGSize,
         insets: EdgeInsets,
-        date: Date,
-        reduceMotion: Bool
+        date: Date
     ) {
+        // The iPhone stage animates on every frame, as in the Expo app.
+        let reduceMotion = false
         let now = StageModel.nowMs()
         let beat = model.latestBeat
         let palette = model.direction?.palette ?? .defaultPalette
@@ -405,7 +406,7 @@ final class StageRenderer {
                 // The exit's length, read once as it begins; a named exit
                 // (proof-delete, condense) runs its own length.
                 let exitMs = Motion.exitDurationMs(
-                    old.direction.entrance, glyphCount: old.glyphs.count, periodMs: periodMs,
+                    old.entrance, glyphCount: old.glyphs.count, periodMs: periodMs,
                     exit: old.direction.exit
                 )
                 // The leaving line's hole closes with its exit (decision 6,
@@ -418,7 +419,7 @@ final class StageRenderer {
                 let vertical = old.direction.orientation == .vertical
                 let furin = old.direction.hold == .furin && !old.glyphs.isEmpty
                 exiting = ExitingScene(
-                    glyphs: old.glyphs, entrance: old.direction.entrance,
+                    glyphs: old.glyphs, entrance: old.entrance,
                     exitStartMs: schedule.startedAtMs, seed: old.seed,
                     lineAccent: old.direction.accent,
                     emphasisOrders: old.emphasisOrders, emphasisCount: old.emphasisCount,
@@ -431,7 +432,7 @@ final class StageRenderer {
                         ? LineParts.proofSlashes(old.placed, vertical: vertical, measure: builder.glyphMeasure(file: old.fontFile))
                         : [],
                     furinDeg: furin && !reduceMotion
-                        ? LineParts.furinAngleDeg(elapsedMs: now - furinStartMs(old)) : 0,
+                        ? LineParts.furinAngleDeg(elapsedMs: schedule.startedAtMs - furinStartMs(old)) : 0,
                     furinPivot: furin ? LineParts.furinPivot(bounds: old.bounds) : nil,
                     furinThread: furin ? old.furinThread : nil
                 )
@@ -472,22 +473,22 @@ final class StageRenderer {
                     )
                 }
             }
-            var anchor: Double?
-            var isDropLine = false
-            if let landsAt = schedule.landsAtMs {
-                anchor = landsAt
-            } else if let dropAt = model.dropAtMs, !dropConsumed, dropAt <= schedule.startedAtMs + 1 {
+            var anchor = schedule.landsAtMs
+            var entrance = lineDirection.entrance
+            if let dropAt = model.dropAtMs, !dropConsumed, dropAt <= schedule.startedAtMs + 1 {
                 // The first line of a newly recognized song drops in on the
-                // beat head the drop was aimed at.
+                // drop's beat head if it is still ahead, as in LyricStage.
+                let head: Double
                 if let dropBeat = model.dropBeat {
-                    anchor = Motion.dropHeadMs(
+                    head = Motion.dropHeadMs(
                         fireAtMs: dropAt, nextBeatAtMs: dropBeat.nextBeatAtMs,
                         periodMs: dropBeat.periodMs, confidence: dropBeat.confidence
                     )
                 } else {
-                    anchor = dropAt
+                    head = dropAt
                 }
-                isDropLine = true
+                if head > schedule.startedAtMs { anchor = head }
+                entrance = .drop
                 dropConsumed = true
             }
             // Lines play in real time, so the next line's song-time
@@ -503,7 +504,7 @@ final class StageRenderer {
                 startMs: reduceMotion ? -.infinity : schedule.startedAtMs,
                 durationMs: reduceMotion
                     ? 0
-                    : Motion.entranceDurationMs(lineDirection.entrance, glyphCount: scene.glyphs.count, periodMs: periodMs)
+                    : Motion.entranceDurationMs(entrance, glyphCount: scene.glyphs.count, periodMs: periodMs)
             )
             // The build 15c corner ornaments, set once per line: in the
             // corner of the whole print area away from the line, standing
@@ -535,13 +536,13 @@ final class StageRenderer {
                 identity: identity, glyphs: scene.glyphs, direction: lineDirection,
                 bounds: scene.bounds, hole: arrivingHole, sizePx: scene.sizePx,
                 startedAtMs: schedule.startedAtMs, anchorMs: anchor,
-                isDropLine: isDropLine, seed: Double(schedule.index + 1),
+                entrance: entrance, seed: Double(schedule.index + 1),
                 endsAtMs: endsAt, emphasisOrders: ranks.orders, emphasisCount: ranks.count,
                 prev: prevScene, next: nextScene,
                 placed: scene.layout.glyphs,
                 fontFile: builder.fontFile(lineDirection.font, lineDirection.weight),
                 entranceMs: Motion.entranceDurationMs(
-                    isDropLine ? .drop : lineDirection.entrance,
+                    entrance,
                     glyphCount: scene.glyphs.count, periodMs: periodMs
                 ),
                 furinThread: hasGlyphs && lineDirection.hold == .furin
@@ -620,7 +621,7 @@ final class StageRenderer {
                             periodMs: beat.periodMs ?? 0, low: model.envelopeLow,
                             feel: direction.tempoFeel.factor, confidence: beat.confidence,
                             reducedMotion: reduceMotion, silent: beat.silence,
-                            seed: exiting.seed, exiting: true, exit: exiting.exit,
+                            seed: exiting.seed, exiting: true, exit: exiting.exit, leavingMs: duration,
                             centerDx: glyph.part?.centerDx ?? 0
                         )
                     }
@@ -684,7 +685,7 @@ final class StageRenderer {
 
         let elapsed = scene.anchorMs.map { now - $0 } ?? (now - scene.startedAtMs)
         let anticipation = scene.anchorMs.map { max(0, $0 - scene.startedAtMs) } ?? 0
-        let lineEntrance: Entrance = scene.isDropLine ? .drop : scene.direction.entrance
+        let lineEntrance = scene.entrance
         // The line's motion, shared by its glyphs and their glow so the
         // glow never detaches during an entrance (GlowLayer.tsx: the same
         // glyphTransform, emphasized, never reduced, never leaving). The

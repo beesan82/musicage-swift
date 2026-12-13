@@ -491,6 +491,18 @@ final class MotionPartsTests: XCTestCase {
         XCTAssertEqual(at { $0.entrance = .slide; $0.exiting = true; $0.elapsedMs = 320; $0.periodMs = 1000 }.opacity, 0)
     }
 
+    func testExitUsesTheDurationCapturedAtTheHandover() {
+        let leaving = at {
+            $0.entrance = .drop
+            $0.exiting = true
+            $0.leavingMs = 320
+            $0.periodMs = 200
+            $0.elapsedMs = 160
+        }
+        XCTAssertEqual(leaving.opacity, 0.5)
+        XCTAssertEqual(leaving.dy, 15)
+    }
+
     func testNoneOfPrintGatherSlideEverLightsTheLineBeyondFullInk() {
         let entrances: [Entrance] = [.print, .gather, .slide]
         for entrance in entrances {

@@ -105,14 +105,12 @@ public struct StageDiagnosticReadout: Equatable, Sendable {
     public var drawn: VisualizerKey
     public var source: PatternSourceState
     public var overridden: Bool
-    /// The system's Reduce Motion as the stage applies it.
-    public var reduceMotion: Bool
 
     public init(
         rms: Double, low: Double, mid: Double, high: Double, energy: Double, surge: Double,
         confidence: Double, bpm: Double?, silence: Bool, pulse: Double, frameAgeMs: Double?,
         stage: String, requested: VisualizerKey, drawn: VisualizerKey,
-        source: PatternSourceState, overridden: Bool, reduceMotion: Bool
+        source: PatternSourceState, overridden: Bool
     ) {
         self.rms = rms
         self.low = low
@@ -130,7 +128,6 @@ public struct StageDiagnosticReadout: Equatable, Sendable {
         self.drawn = drawn
         self.source = source
         self.overridden = overridden
-        self.reduceMotion = reduceMotion
     }
 }
 
@@ -156,6 +153,5 @@ public func stageDiagnosticLines(_ r: StageDiagnosticReadout) -> [String] {
             + "  pulse " + String(format: "%.2f", r.pulse) + (r.silence ? "  無音" : ""),
         "frame \(age)  stage \(r.stage)",
         "pattern \(pattern)" + (r.overridden ? "（上書き）" : "  \(r.source.label)"),
-        "視差効果を減らす " + (r.reduceMotion ? "ON（動き停止中）" : "OFF"),
     ]
 }

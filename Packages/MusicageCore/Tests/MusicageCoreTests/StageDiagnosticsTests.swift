@@ -67,15 +67,15 @@ final class StageDiagnosticsTests: XCTestCase {
         XCTAssertEqual(diagnosticLevel(.nan), "0.00(-inf)")
     }
 
-    func testLinesShowReduceMotionAndTheDrawnPattern() {
+    func testLinesShowTheDrawnPatternAndFrameAge() {
         let readout = StageDiagnosticReadout(
             rms: 0.6, low: 0.5, mid: 0.5, high: 0.3, energy: 0.6, surge: 0, confidence: 0.4,
             bpm: nil, silence: false, pulse: 0, frameAgeMs: 42, stage: "synced",
-            requested: .stipple, drawn: .bars, source: .chosen, overridden: false, reduceMotion: true
+            requested: .stipple, drawn: .bars, source: .chosen, overridden: false
         )
         let lines = stageDiagnosticLines(readout)
         XCTAssertTrue(lines.contains { $0.contains("stipple→bars") })
-        XCTAssertTrue(lines.contains { $0.contains("ON") })
+        XCTAssertFalse(lines.contains { $0.contains("視差効果を減らす") })
         XCTAssertTrue(lines.contains { $0.contains("42ms") })
     }
 }

@@ -121,13 +121,6 @@ struct SettingsView: View {
                             .pickerStyle(.menu)
                             .tint(theme.ink)
                         }
-                        Toggle("視差効果を減らすを無視", isOn: Binding(
-                            get: { model.ignoreSystemReduceMotion },
-                            set: { model.ignoreSystemReduceMotion = $0 }
-                        ))
-                        .font(chromeFont(weight: .regular, size: 14))
-                        .foregroundStyle(theme.ink)
-                        .tint(theme.accent)
                         // The pattern reading (patternReading.ts): why the
                         // stage's visualizer pattern is what it is.
                         ForEach(patternReadingLines(model.patternReading), id: \.self) { line in

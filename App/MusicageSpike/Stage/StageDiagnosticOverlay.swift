@@ -6,7 +6,7 @@ import SwiftUI
 /// numbers at the stage's top-left edge, ten times a second. Whether the
 /// ear is alive (rms / low / mid / high, each with its dBFS), what the beat
 /// engine and the surge read, which pattern is asked for and drawn and why,
-/// the stage kind, and whether Reduce Motion is in force. Numbers only:
+/// and the stage kind. Numbers only:
 /// no audio and no lyric text are shown or kept. It never takes a touch,
 /// and it sits beside the 15c line-parts sampler (that one only changes
 /// the direction), so both can be on at once.
@@ -14,9 +14,6 @@ import SwiftUI
 struct StageDiagnosticOverlay: View {
     let model: StageModel
     let renderer: StageRenderer
-    /// Reduce Motion as the stage applies it (after the development
-    /// switch that ignores the system setting).
-    let reduceMotion: Bool
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
@@ -55,8 +52,7 @@ struct StageDiagnosticOverlay: View {
             requested: plan?.requested ?? VisualizerPatterns.defaultPattern,
             drawn: plan?.key ?? VisualizerPatterns.defaultPattern,
             source: model.patternSource,
-            overridden: model.patternOverride != nil,
-            reduceMotion: reduceMotion
+            overridden: model.patternOverride != nil
         )
     }
 

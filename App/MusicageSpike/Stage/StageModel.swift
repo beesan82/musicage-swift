@@ -60,12 +60,6 @@ final class StageModel {
     /// Draws this pattern on every stage instead of the planned one
     /// (planStageVisualizer(…, override:)); nil is the automatic choice.
     var patternOverride: VisualizerKey? = nil
-    /// Draws as if the system's Reduce Motion were off. The Expo app never
-    /// reads that setting (App.tsx passes no `reducedMotion`, so it is
-    /// always false there); this port honours it, which stops every
-    /// pattern's frame, the beat-driven holds, the glow and the camera.
-    /// The switch tells on the device whether that is what hides them.
-    var ignoreSystemReduceMotion = false
 
     private func applyDirection() {
         direction = linePartsSampler
