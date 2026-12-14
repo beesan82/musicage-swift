@@ -351,7 +351,7 @@ final class OrnamentTests: XCTestCase {
                     assertInside(n.rule.x, n.rule.y, n.rule.x + n.rule.width, n.rule.y + n.rule.height, label + " numeral rule")
                     // The line starts below the numeral's block.
                     XCTAssertGreaterThanOrEqual(b.y, n.rule.y + n.rule.height + OrnamentConstants.numeralSpace - slack, label)
-                case .none, .colophon, .seigaiha:
+                case .none, .colophon, .seigaiha, .bouten:
                     break
                 }
             }

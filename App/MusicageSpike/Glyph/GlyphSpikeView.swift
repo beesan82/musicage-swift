@@ -108,6 +108,9 @@ struct GlyphLabView: View {
         // shows as cut and the tracking entrances only ink in here; the
         // stage draws them in full.
         case .kakejiku: return "kakejiku（掛け軸）"
+        case .unroll: return "unroll（横巻き）"
+        case .underLift: return "under-lift（罫線から出る）"
+        case .kanjiFirst: return "kanji-first（漢字が先）"
         case .trackIn: return "track-in（字間が詰まる）"
         case .trackOut: return "track-out（字間が開く）"
         }

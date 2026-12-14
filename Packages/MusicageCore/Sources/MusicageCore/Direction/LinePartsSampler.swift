@@ -3,11 +3,9 @@ import Foundation
 // A development aid, not a director rule: the build 15c line parts tried over
 // a real song's directions, so they can be seen on the device.
 //
-// Neither the Expo rule director (ruleBasedDirector.ts) nor its Swift port
-// ever picks a 15c part: in Expo they are seen only through the dev fixture
-// song (src/dev/fixture/fixtureSong.ts), which tries them on chosen lines.
-// The Swift app has no fixture playback, so this overlays the same parts on
-// the recognized song instead: the k-th non-empty line takes sample k mod 8.
+// The director selects these parts in ordinary playback. The sampler
+// overlays a fixed sequence to make each part easy to inspect on demand:
+// the k-th non-empty line takes sample k mod 8.
 // Only motion, ornament, exit and camera fields are changed; the text's
 // font, size, orientation, emphasis and accent stay the rules'. Off unless
 // the settings sheet's development block turns it on.

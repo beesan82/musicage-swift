@@ -54,7 +54,7 @@ public enum Ornament: String, CaseIterable, Sendable {
     case none, rule, frame, grid, circle, numeral
     /// Design spec §9.2 (build 15c): a colophon in the corner opposite the
     /// line, the seigaiha wave pattern in the corner farthest from it.
-    case colophon, seigaiha
+    case colophon, seigaiha, bouten
 }
 
 /// The camera over the type and its marks (design spec §9.2 item 10).
@@ -162,19 +162,26 @@ public struct LineDirection: Equatable, Sendable {
     }
 }
 
+public enum RepeatMode: String, Sendable {
+    case promote, replay
+}
+
 public struct SongDirection: Equatable, Sendable {
     public var palette: Palette
     public var texture: TextureKind
     public var tempoFeel: TempoFeel
     public var idleGlyphs: String
     public var lines: [LineDirection]
+    public var repeatMode: RepeatMode
 
-    public init(palette: Palette, texture: TextureKind, tempoFeel: TempoFeel, idleGlyphs: String, lines: [LineDirection]) {
+    public init(palette: Palette, texture: TextureKind, tempoFeel: TempoFeel, idleGlyphs: String,
+                lines: [LineDirection], repeatMode: RepeatMode = .promote) {
         self.palette = palette
         self.texture = texture
         self.tempoFeel = tempoFeel
         self.idleGlyphs = idleGlyphs
         self.lines = lines
+        self.repeatMode = repeatMode
     }
 
     /// DEFAULT_IDLE_GLYPHS in direction/types.ts.

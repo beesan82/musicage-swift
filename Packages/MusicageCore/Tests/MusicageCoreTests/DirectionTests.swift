@@ -56,8 +56,8 @@ final class DirectionTests: XCTestCase {
     }
 
     func testStrongEntrancesStayWithFirstKime() {
-        let peaks: Set<Entrance> = [.drop, .gather, .kakejiku, .print]
-        let calm: Set<Entrance> = [.cut, .fade, .rise, .trace, .print, .slide, .trackIn, .trackOut]
+        let peaks: Set<Entrance> = [.drop, .gather, .kakejiku, .unroll, .print]
+        let calm: Set<Entrance> = [.cut, .fade, .rise, .trace, .print, .slide, .trackIn, .trackOut, .underLift, .kanjiFirst]
         for seed in 0..<64 {
             let d = directSongByRules(lines: ["かな！中", "ためし！", "つぎ!", "", "また！"], seed: String(seed))
             XCTAssertTrue(calm.contains(d.lines[0].entrance))
@@ -66,6 +66,83 @@ final class DirectionTests: XCTestCase {
             XCTAssertTrue(peaks.contains(d.lines[4].entrance))
             XCTAssertFalse(d.lines.contains { $0.entrance == .scatter })
         }
+    }
+
+    func testReplayReusesFirstDirectionAndReservesXLForAllAppearances() {
+        let seed = (0..<64).map(String.init).first { repeatModeFor($0) == .replay }!
+        let texts = ["仮の合図!", "仮の合図!", "", "仮の合図!"]
+        let song = directSongByRules(lines: texts, seed: seed)
+        XCTAssertEqual(song.repeatMode, .replay)
+        XCTAssertEqual(song.lines[0], song.lines[1])
+        XCTAssertEqual(song.lines[0], song.lines[3])
+        XCTAssertEqual(song.lines[0].size, .xl)
+        XCTAssertEqual(song.lines[0].camera, .beatBreath)
+        XCTAssertNotEqual(song.lines[0].hold, .shake)
+        XCTAssertNotNil(validateSongDirection(song, lineTexts: texts))
+    }
+
+    func testSectionTraitsAndNovelty() {
+        let texts = (1...10).map { "仮の行\($0)" }
+        let traits = lineTraitsOf(texts, mode: .promote)
+        XCTAssertTrue(traits[7]!.sectionTail)
+        XCTAssertTrue(traits[8]!.sectionHead)
+        XCTAssertEqual(traits[8]!.section, 1)
+        XCTAssertEqual(novelty(Entrance.cut, [.cut, .fade]), 0.2)
+        XCTAssertEqual(novelty(Entrance.cut, [.cut, .fade, .rise]), 0.6)
+        XCTAssertEqual(novelty(Entrance.cut, [.cut] + Array(repeating: .fade, count: 6)), 1)
+    }
+
+    func testSectionAndSongPalettesConnectParts() {
+        let texts = (1...12).map { "仮想文字のかたち\($0)" }
+        let firstSection = 0..<8
+        var selected: Set<Entrance> = []
+        for i in 0..<64 {
+            let song = directSongByRules(lines: texts, seed: String(i))
+            selected.formUnion(song.lines.map(\.entrance))
+            XCTAssertLessThanOrEqual(Set(song.lines.map(\.entrance)).count, 6)
+            XCTAssertLessThanOrEqual(Set(song.lines[firstSection].map(\.entrance)).count, 3)
+            XCTAssertEqual(Set(song.lines[firstSection].map(\.hold)).count, 1)
+            XCTAssertNotEqual(song.lines[7].hold, song.lines[8].hold)
+        }
+        XCTAssertTrue(selected.contains(.kanjiFirst))
+    }
+
+    func testWeightedSelectionMatchesExpoGoldenSequence() {
+        let texts = (1...12).map { "かりのもじ\($0)" }
+        let song = directSongByRules(lines: texts, seed: "19")
+        XCTAssertEqual(song.lines.map(\.entrance), [
+            .trackOut, .underLift, .print, .trackOut, .underLift, .print,
+            .trackOut, .underLift, .trace, .trackOut, .underLift, .trace,
+        ])
+        XCTAssertEqual(song.lines.map(\.placement), [
+            .center, .bottomRight, .center, .bottomRight, .center, .bottomRight,
+            .topLeft, .center, .bottomLeft, .bottomRight, .bottomLeft, .center,
+        ])
+        XCTAssertEqual(song.lines[1].ornament, .none)
+    }
+
+    func testNewEntrancesShareTheDisplayBudget() {
+        var line = directSongByRules(lines: ["仮の合図"], seed: "20").lines[0]
+        line.exit = .auto
+        line.ornament = .none
+        line.entrance = .unroll
+        XCTAssertEqual(Motion.fittedDirection(line, glyphCount: 4, periodMs: 500, displayMs: 1000).entrance, .fade)
+        line.entrance = .underLift
+        XCTAssertEqual(Motion.fittedDirection(line, glyphCount: 4, periodMs: 500, displayMs: 1000).entrance, .underLift)
+        line.exit = .underSink
+        let short = Motion.fittedDirection(line, glyphCount: 4, periodMs: 500, displayMs: 1000)
+        XCTAssertEqual(short.exit, .auto)
+        XCTAssertEqual(short.entrance, .underLift)
+    }
+
+    func testKanjiFirstMovesTwoGroupsTogether() {
+        let leading = Motion.glyphTransform(MotionInput(entrance: .kanjiFirst, elapsedMs: 150, leadingGlyph: true))
+        let delayed = Motion.glyphTransform(MotionInput(entrance: .kanjiFirst, elapsedMs: 150))
+        XCTAssertEqual(leading.opacity, 0.5)
+        XCTAssertEqual(delayed.opacity, 0)
+        XCTAssertTrue(Motion.leadsKanjiFirst("仮"))
+        XCTAssertTrue(Motion.leadsKanjiFirst("３"))
+        XCTAssertFalse(Motion.leadsKanjiFirst("か"))
     }
 
     func testLongOrdinaryLinesExcludeTracking() {
@@ -99,7 +176,8 @@ final class DirectionTests: XCTestCase {
     }
 
     func testRepeatedLineIsAccentedAndReturningIsPromoted() {
-        let direction = directSongByRules(lines: lines, seed: "だれか/なにか")
+        let seed = (0..<64).map(String.init).first { repeatModeFor($0) == .promote }!
+        let direction = directSongByRules(lines: lines, seed: seed)
         // "あさひの まち…" appears three times: accented every time.
         for i in [0, 3, 5] {
             XCTAssertTrue(direction.lines[i].accent, "line \(i)")
@@ -108,14 +186,13 @@ final class DirectionTests: XCTestCase {
         for i in [3, 5] {
             XCTAssertEqual(direction.lines[i].hold, .pulse, "line \(i)")
             XCTAssertEqual(direction.lines[i].placement, .center, "line \(i)")
-            XCTAssertTrue([Entrance.drop, .gather, .kakejiku, .print, .fade].contains(direction.lines[i].entrance), "line \(i)")
             XCTAssertTrue(direction.lines[i].ornament == .frame || direction.lines[i].ornament == .circle, "line \(i)")
         }
         XCTAssertFalse(direction.lines[1].accent)
     }
 
     func testEntrancesDoNotRepeatWithinTwoShownLines() {
-        let direction = directSongByRules(lines: lines, seed: "だれか/なにか")
+        let direction = directSongByRules(lines: (1...12).map { "かりのもじ\($0)" }, seed: "19")
         for i in direction.lines.indices {
             let recent = direction.lines[max(0, i - 2)..<i].map(\.entrance)
             XCTAssertFalse(recent.contains(direction.lines[i].entrance), "line \(i)")

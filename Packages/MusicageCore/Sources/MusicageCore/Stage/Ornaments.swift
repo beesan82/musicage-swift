@@ -62,9 +62,13 @@ public func ornamentReach(
     _ ornament: Ornament,
     orientation: LineOrientationX,
     numeralAscent: Double,
-    numeralDescent: Double
+    numeralDescent: Double,
+    maxGlyphPx: Double = 0
 ) -> OrnamentReach {
     switch ornament {
+    case .bouten:
+        let reach = maxGlyphPx * 1.5 * LineParts.boutenDiameterEm
+        return orientation == .vertical ? OrnamentReach(right: reach) : OrnamentReach(top: reach)
     case .rule:
         let across = OrnamentConstants.ruleGap + OrnamentConstants.ruleWidth / 2
         if orientation == .vertical {
@@ -99,11 +103,12 @@ public func lineArea(
     ornament: Ornament,
     orientation: LineOrientationX,
     numeralAscent: Double,
-    numeralDescent: Double
+    numeralDescent: Double,
+    maxGlyphPx: Double = 0
 ) -> PrintArea {
     let reach = ornamentReach(
         ornament, orientation: orientation,
-        numeralAscent: numeralAscent, numeralDescent: numeralDescent
+        numeralAscent: numeralAscent, numeralDescent: numeralDescent, maxGlyphPx: maxGlyphPx
     )
     return PrintArea(
         left: area.left + reach.left,

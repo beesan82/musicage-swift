@@ -95,6 +95,8 @@ final class StageRenderer {
         /// that corner is not free (nothing is printed).
         var colophon: Colophon?
         var seigaiha: Seigaiha?
+        var bouten: [SpikeRect] = []
+        var kanjiFirstLeaders: [Bool] = []
     }
 
     /// A context line ready to draw: its glyphs and its accent rule.
@@ -137,6 +139,7 @@ final class StageRenderer {
         var furinDeg: Double = 0
         var furinPivot: StagePoint?
         var furinThread: FurinThread?
+        var notanAtExitMs: Double?
     }
 
     private var current: LineScene?
@@ -405,8 +408,16 @@ final class StageRenderer {
             let displayMs: Double? = schedule.index + 1 < lines.count
                 ? max(0, lines[schedule.index + 1].startMs - line.startMs) : nil
             let glyphCount = line.text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+            var selected = direction.lines[schedule.index]
+            if lastPlan?.clearsLine == true && (selected.ornament == .grid || selected.ornament == .seigaiha) {
+                selected.ornament = .none
+            }
+            if let ruby = selected.ruby, !ruby.isEmpty,
+               [.colophon, .seigaiha, .bouten].contains(selected.ornament) {
+                selected.ornament = .none
+            }
             let lineDirection = Motion.fittedDirection(
-                direction.lines[schedule.index], glyphCount: glyphCount, periodMs: periodMs, displayMs: displayMs
+                selected, glyphCount: glyphCount, periodMs: periodMs, displayMs: displayMs
             )
             if let old = current {
                 // The exit's length, read once as it begins; a named exit
@@ -429,7 +440,7 @@ final class StageRenderer {
                     exitStartMs: schedule.startedAtMs, seed: old.seed,
                     lineAccent: old.direction.accent,
                     emphasisOrders: old.emphasisOrders, emphasisCount: old.emphasisCount,
-                    heavy: isHeavyFace(font: old.direction.font, weight: old.direction.weight),
+                    heavy: old.direction.hold != .notan && isHeavyFace(font: old.direction.font, weight: old.direction.weight),
                     hole: leavingHole,
                     exit: old.direction.exit,
                     durationMs: exitMs,
@@ -440,7 +451,9 @@ final class StageRenderer {
                     furinDeg: furin && !reduceMotion
                         ? LineParts.furinAngleDeg(elapsedMs: schedule.startedAtMs - furinStartMs(old)) : 0,
                     furinPivot: furin ? LineParts.furinPivot(bounds: old.bounds) : nil,
-                    furinThread: furin ? old.furinThread : nil
+                    furinThread: furin ? old.furinThread : nil,
+                    notanAtExitMs: old.direction.hold == .notan
+                        ? schedule.startedAtMs - (old.anchorMs ?? old.startedAtMs) : nil
                 )
             }
             // The settings' size scale enters as a wider layout viewport:
@@ -449,9 +462,11 @@ final class StageRenderer {
             // The line and its context lines keep clear of the room its
             // ornament takes (Ornaments.tsx lineArea).
             let numeral = numeralMetrics(viewport: viewport)
+            let maxGlyphPx = viewport.width * settings.sizeScale * DirectionSize.xl.ratio
             let ornamentArea = lineArea(
                 area, ornament: lineDirection.ornament, orientation: lineDirection.orientation,
-                numeralAscent: numeral.ascent, numeralDescent: numeral.descent
+                numeralAscent: numeral.ascent, numeralDescent: numeral.descent,
+                maxGlyphPx: maxGlyphPx
             )
             // A furin line also leaves room above it for its thread.
             let inner = lineDirection.hold == .furin ? LineParts.furinArea(ornamentArea) : ornamentArea
@@ -481,6 +496,9 @@ final class StageRenderer {
             }
             var anchor = schedule.landsAtMs
             var entrance = lineDirection.entrance
+            if entrance == .unroll && (lineDirection.orientation == .vertical || scene.layout.columns != 1) {
+                entrance = .fade
+            }
             if let dropAt = model.dropAtMs, !dropConsumed, dropAt <= schedule.startedAtMs + 1 {
                 // The first line of a newly recognized song drops in on the
                 // drop's beat head if it is still ahead, as in LyricStage.
@@ -536,6 +554,7 @@ final class StageRenderer {
                     footRoom: cornerFootRoom
                 )
                 : nil
+            let file = builder.fontFile(lineDirection.font, lineDirection.weight)
             current = LineScene(
                 identity: identity, glyphs: scene.glyphs, direction: lineDirection,
                 bounds: scene.bounds, hole: arrivingHole, sizePx: scene.sizePx,
@@ -544,7 +563,7 @@ final class StageRenderer {
                 endsAtMs: endsAt, emphasisOrders: ranks.orders, emphasisCount: ranks.count,
                 prev: prevScene, next: nextScene,
                 placed: scene.layout.glyphs,
-                fontFile: builder.fontFile(lineDirection.font, lineDirection.weight),
+                fontFile: file,
                 entranceMs: Motion.entranceDurationMs(
                     entrance,
                     glyphCount: scene.glyphs.count, periodMs: periodMs
@@ -552,7 +571,13 @@ final class StageRenderer {
                 furinThread: hasGlyphs && lineDirection.hold == .furin
                     ? LineParts.furinThread(bounds: scene.bounds, area: area) : nil,
                 colophon: colophon,
-                seigaiha: seigaiha
+                seigaiha: seigaiha,
+                bouten: lineDirection.ornament == .bouten
+                    ? LineParts.boutenDots(scene.layout.glyphs, emphasis: scene.layout.emphasized,
+                                          vertical: lineDirection.orientation == .vertical,
+                                          measure: builder.glyphMeasure(file: file)) : [],
+                kanjiFirstLeaders: entrance == .kanjiFirst
+                    ? scene.layout.glyphs.map { Motion.leadsKanjiFirst($0.scalar) } : []
             )
         }
         guard let scene = current else { return }
@@ -604,6 +629,13 @@ final class StageRenderer {
                 if let pivot = exiting.furinPivot, exiting.furinDeg != 0 {
                     rotate(&leaving, degrees: exiting.furinDeg, about: pivot)
                 }
+                if exiting.exit == .underSink {
+                    let ruleContext = leaving
+                    applyUnderRule(
+                        to: &leaving, in: ruleContext, bounds: exiting.bounds, fromRight: false,
+                        elapsedMs: elapsed, leavingMs: duration, ink: ink
+                    )
+                }
                 drawGlyphs(
                     exiting.glyphs, in: &leaving,
                     fill: { _, glyph in
@@ -626,7 +658,7 @@ final class StageRenderer {
                             feel: direction.tempoFeel.factor, confidence: beat.confidence,
                             reducedMotion: reduceMotion, silent: beat.silence,
                             seed: exiting.seed, exiting: true, exit: exiting.exit, leavingMs: duration,
-                            centerDx: glyph.part?.centerDx ?? 0
+                            centerDx: glyph.part?.centerDx ?? 0, notanAtExitMs: exiting.notanAtExitMs
                         )
                     }
                 )
@@ -710,7 +742,8 @@ final class StageRenderer {
                 anticipationMs: anticipation,
                 trackX: glyph.part?.trackX ?? 0, trackY: glyph.part?.trackY ?? 0,
                 emX: glyph.part?.emX ?? 0, emY: glyph.part?.emY ?? 0,
-                centerDx: glyph.part?.centerDx ?? 0
+                centerDx: glyph.part?.centerDx ?? 0,
+                leadingGlyph: scene.kanjiFirstLeaders.indices.contains(glyph.index) && scene.kanjiFirstLeaders[glyph.index]
             )
         }
 
@@ -719,21 +752,35 @@ final class StageRenderer {
         // glyphs do not move), and a furin line swings them as one block
         // about the middle of its top edge, inside the clip.
         var lineContext = stage
-        let kakejiku = lineEntrance == .kakejiku && !reduceMotion
-        if kakejiku {
-            let revealY = LineParts.kakejikuRevealY(
-                bounds: scene.bounds, elapsedMs: now - anchorMs, durationMs: scene.entranceMs
-            )
-            if revealY < LineParts.kakejikuFar {
-                let far = LineParts.kakejikuFar
-                lineContext.clip(to: Path(CGRect(x: -far, y: -2 * far, width: 2 * far, height: 2 * far + revealY)))
+        let unroll = lineEntrance == .unroll
+        let scroll = (lineEntrance == .kakejiku || unroll) && !reduceMotion
+        if scroll {
+            let since = now - anchorMs
+            if since < scene.entranceMs {
+                let progress = LineParts.kakejikuProgress(elapsedMs: since, durationMs: scene.entranceMs)
+                let edge = unroll ? scene.bounds.x + scene.bounds.width * progress
+                    : scene.bounds.y + scene.bounds.height * progress
+                if since < 0 { lineContext.clip(to: Path()) }
+                else { clipLine(&lineContext, edge: edge, fromRight: unroll) }
             }
+        }
+        if lineEntrance == .underLift && !reduceMotion {
+            applyUnderRule(
+                to: &lineContext, in: stage, bounds: scene.bounds,
+                fromRight: scene.direction.orientation == .vertical, elapsedMs: elapsed, ink: ink
+            )
         }
         if scene.direction.hold == .furin, !reduceMotion {
             let deg = LineParts.furinAngleDeg(elapsedMs: now - furinStartMs(scene))
             if deg != 0 {
                 rotate(&lineContext, degrees: deg, about: LineParts.furinPivot(bounds: scene.bounds))
             }
+        }
+
+        if !scene.bouten.isEmpty {
+            var marks = lineContext
+            marks.opacity = 0.8
+            for dot in scene.bouten { marks.fill(Path(ellipseIn: cgRect(dot)), with: .color(ink)) }
         }
 
         // The surge glow on the emphasized glyphs (at most three), under
@@ -764,7 +811,7 @@ final class StageRenderer {
                 },
                 // A heavy face swells on beat heads: a stroke twin under
                 // each fill (GlyphLayer.tsx `heavy`).
-                stroke: isHeavyFace(font: scene.direction.font, weight: scene.direction.weight)
+                stroke: scene.direction.hold != .notan && isHeavyFace(font: scene.direction.font, weight: scene.direction.weight)
                     ? heavyStroke(model: model, now: now) : nil,
                 input: { lineInput($0, false) }
             )
@@ -772,22 +819,30 @@ final class StageRenderer {
 
         // kakejiku's rod: an accent bar with a knob on each end, rolling
         // down the block as the line is let down, fading at the foot.
-        if kakejiku {
+        if scroll {
             let since = now - anchorMs
             let rodOpacity = LineParts.kakejikuRodOpacity(elapsedMs: since, durationMs: scene.entranceMs)
             if rodOpacity > 0 {
-                let y = LineParts.kakejikuRodY(bounds: scene.bounds, elapsedMs: since, durationMs: scene.entranceMs)
-                let left = scene.bounds.x - LineParts.kakejikuRodOverhang
-                let right = scene.bounds.x + scene.bounds.width + LineParts.kakejikuRodOverhang
-                var rod = Path(CGRect(
-                    x: left, y: y - LineParts.kakejikuRodHeight / 2,
-                    width: right - left, height: LineParts.kakejikuRodHeight
-                ))
-                for x in [left - LineParts.kakejikuKnobWidth, right] {
-                    rod.addRect(CGRect(
-                        x: x, y: y - LineParts.kakejikuKnobHeight / 2,
-                        width: LineParts.kakejikuKnobWidth, height: LineParts.kakejikuKnobHeight
+                let thickness = LineParts.kakejikuRodHeight
+                let rod: Path
+                if unroll {
+                    let p = LineParts.kakejikuProgress(elapsedMs: since, durationMs: scene.entranceMs)
+                    rod = Path(CGRect(
+                        x: scene.bounds.x + scene.bounds.width * p - thickness / 2, y: scene.bounds.y,
+                        width: thickness, height: scene.bounds.height
                     ))
+                } else {
+                    let y = LineParts.kakejikuRodY(bounds: scene.bounds, elapsedMs: since, durationMs: scene.entranceMs)
+                    let left = scene.bounds.x - LineParts.kakejikuRodOverhang
+                    let right = scene.bounds.x + scene.bounds.width + LineParts.kakejikuRodOverhang
+                    var path = Path(CGRect(x: left, y: y - thickness / 2, width: right - left, height: thickness))
+                    for x in [left - LineParts.kakejikuKnobWidth, right] {
+                        path.addRect(CGRect(
+                            x: x, y: y - LineParts.kakejikuKnobHeight / 2,
+                            width: LineParts.kakejikuKnobWidth, height: LineParts.kakejikuKnobHeight
+                        ))
+                    }
+                    rod = path
                 }
                 var c = stage
                 c.opacity = rodOpacity
@@ -963,6 +1018,38 @@ final class StageRenderer {
         }
     }
 
+    private func clipLine(_ context: inout GraphicsContext, edge: Double, fromRight: Bool) {
+        let far = LineParts.kakejikuFar
+        let rect = fromRight
+            ? CGRect(x: -far, y: -far, width: far + edge, height: 2 * far)
+            : CGRect(x: -far, y: -far, width: 2 * far, height: far + edge)
+        context.clip(to: Path(rect))
+    }
+
+    private func applyUnderRule(
+        to layer: inout GraphicsContext, in stage: GraphicsContext, bounds: SpikeRect,
+        fromRight: Bool, elapsedMs: Double, leavingMs: Double? = nil, ink: Color
+    ) {
+        let span = fromRight ? bounds.width : bounds.height
+        let edge = fromRight ? bounds.x + bounds.width : bounds.y + bounds.height
+        let frame = LineParts.underRuleFrame(span: span, elapsedMs: elapsedMs, leavingMs: leavingMs)
+        if !frame.visible { layer.clip(to: Path()) }
+        if leavingMs != nil || frame.offset > 0 {
+            clipLine(&layer, edge: edge, fromRight: fromRight)
+            layer.translateBy(x: fromRight ? frame.offset : 0, y: fromRight ? 0 : frame.offset)
+        }
+        if frame.ruleScale > 0 && frame.opacity > 0 {
+            let width = bounds.width * frame.ruleScale
+            let height = bounds.height * frame.ruleScale
+            let rect = fromRight
+                ? CGRect(x: edge, y: bounds.y + (bounds.height - height) / 2, width: 1, height: height)
+                : CGRect(x: bounds.x + (bounds.width - width) / 2, y: edge, width: width, height: 1)
+            var marks = stage
+            marks.opacity = frame.opacity
+            marks.fill(Path(rect), with: .color(ink))
+        }
+    }
+
     private func cgRect(_ r: SpikeRect) -> CGRect {
         CGRect(x: r.x, y: r.y, width: r.width, height: r.height)
     }
@@ -1051,7 +1138,7 @@ final class StageRenderer {
             )
             drawRow(text, file: file, sizePx: sizePx, x: numeral.textX, baseline: numeral.baseline, in: &context, color: accent)
             context.fill(Path(cgRect(numeral.rule)), with: .color(ink))
-        case .colophon, .seigaiha:
+        case .colophon, .seigaiha, .bouten:
             // Set in a corner away from the line (drawCornerMarks).
             break
         case .none:

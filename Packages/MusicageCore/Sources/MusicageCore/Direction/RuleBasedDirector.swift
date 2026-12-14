@@ -1,19 +1,13 @@
 import Foundation
 
-// Port of src/direction/ruleBasedDirector.ts (Expo repo, commit 63e4e68):
+// Port of src/direction/ruleBasedDirector.ts (Expo repo, commit 09002e4):
 // the deterministic rule-based director. Everything follows from the lines'
 // text, their order and the song's seed; nothing is random and nothing
 // listens to the room, so the same song with the same lyrics always gets
 // the same directions. Volume never sets a size.
 
-public let entrancePool: [Entrance] = [.cut, .drop, .rise, .scatter, .trace, .fade, .print, .gather, .slide]
-private let holdPool: [Hold] = [.still, .pulse, .drift, .shake, .breathe]
-private let placementPool: [Placement] = [.topRight, .bottomLeft, .center, .topLeft, .bottomRight]
-/// Supported entrances offered first to a 決め at the start of a run.
-private let peakEntrances: [Entrance] = [.drop, .gather, .kakejiku, .print]
-private let calmEntrances: [Entrance] = [.cut, .fade, .rise, .print, .trace, .slide, .trackIn, .trackOut]
-/// A returning line's mark; the same text always draws the same one.
-private let signatureOrnaments: [Ornament] = [.frame, .circle]
+public let entrancePool: [Entrance] = [.cut, .drop, .rise, .scatter, .trace, .fade, .print, .gather, .slide,
+                                       .kakejiku, .unroll, .underLift, .kanjiFirst, .trackIn, .trackOut]
 
 private let maxFonts = 2
 private let maxXlLines = 3
@@ -21,14 +15,13 @@ private let maxXlLines = 3
 public let minAccentRepeats = 2
 private let xlShortLength = 4
 private let xlPeakLength = 8
-private let longLength = 20
-private let trackMaxLength = 14
+let longLength = 20
 private let flipLength = 14
 /// How many shown lines back an entrance is not repeated.
 public let entranceMemory = 2
 private let contrastUpLimit: [DirectionSize: Int] = [.s: 32, .m: 22, .l: 14]
 // The brief says 0.5, but its own example line (4 kanji in 10 chars) must come out mincho.
-private let kanjiMinchoRatio: Double = 0.4
+let kanjiMinchoRatio: Double = 0.4
 
 private let hanRegex = try! NSRegularExpression(pattern: "\\p{Script=Han}")
 private let whitespaceRegex = try! NSRegularExpression(pattern: "\\s")
@@ -45,14 +38,14 @@ private func ratio(_ chars: [DirectionChar], _ test: (DirectionChar) -> Bool) ->
     return Double(chars.filter(test).count) / Double(chars.count)
 }
 
-private func isHan(_ c: DirectionChar) -> Bool { matches(hanRegex, String(c)) }
-private func isAsciiAlnum(_ c: DirectionChar) -> Bool {
+func isHan(_ c: DirectionChar) -> Bool { matches(hanRegex, String(c)) }
+func isAsciiAlnum(_ c: DirectionChar) -> Bool {
     switch c.value {
     case 0x41...0x5A, 0x61...0x7A, 0x30...0x39: return true
     default: return false
     }
 }
-private func isExclaim(_ text: String) -> Bool { text.contains("！") || text.contains("!") }
+func isExclaim(_ text: String) -> Bool { text.contains("！") || text.contains("!") }
 
 /// The size by length alone, before xl, returns and contrast.
 private func baseSize(_ length: Int) -> DirectionSize {
@@ -93,15 +86,6 @@ private struct FontLimiter {
     }
 }
 
-/// The entrances a line's character asks for first.
-private func characterEntrances(chars: [DirectionChar], text: String) -> [Entrance] {
-    if isExclaim(text) { return [.drop, .cut, .slide] }
-    if ratio(chars, isAsciiAlnum) >= 0.5 { return [.slide, .cut, .rise] }
-    if chars.count > longLength { return [.slide, .print, .fade] }
-    if ratio(chars, isHan) >= kanjiMinchoRatio { return [.print, .trace, .fade] }
-    return []
-}
-
 /// A returning line's emphasis: its first, middle and last kanji, or its
 /// first and last glyph.
 private func peakEmphasis(chars: [DirectionChar]) -> [Int] {
@@ -116,57 +100,29 @@ private func peakEmphasis(chars: [DirectionChar]) -> [Int] {
     return Array(Set(picks.compactMap { $0 })).sorted()
 }
 
-private struct Shape {
-    var text: String
-    var chars: [DirectionChar]
-    var repeated: Bool
-    var returning: Bool
-    var chorusHead: Bool
-}
-
-private struct Shown {
-    var entrance: Entrance
-    var hold: Hold
-    var size: DirectionSize
-    var orientation: LineOrientationX
-    var placement: Placement
-}
-
-private func shapesOf(lines: [String]) -> [Shape?] {
-    var counts: [String: Int] = [:]
-    for line in lines {
-        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { counts[t, default: 0] += 1 }
-    }
-    var seen: [String: Int] = [:]
-    var previousRepeated = false
-    return lines.map { line in
-        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-            // A blank line ends a section: what follows may open a new peak.
-            previousRepeated = false
-            return nil
-        }
-        let appearance = (seen[text] ?? 0) + 1
-        seen[text] = appearance
-        let repeated = (counts[text] ?? 0) >= minAccentRepeats
-        let chorusHead = repeated && !previousRepeated
-        previousRepeated = repeated
-        return Shape(
-            text: text,
-            chars: Array(text.unicodeScalars),
-            repeated: repeated,
-            returning: repeated && appearance >= 2,
-            chorusHead: chorusHead
-        )
-    }
-}
-
 /// Which lines are set xl (at most maxXlLines): returning lines short
 /// enough first, the ones opening a chorus before the rest, then in song
 /// order; what is left goes to the short lines in song order.
-private func xlLines(shapes: [Shape?]) -> Set<Int> {
+private func xlLines(shapes: [Shape?], mode: RepeatMode) -> Set<Int> {
     var xl: Set<Int> = []
+    if mode == .replay {
+        let appearances = Dictionary(grouping: shapes.indices.compactMap { i in
+            shapes[i].map { (index: i, text: $0.text) }
+        }, by: { $0.text })
+        func take(_ shape: Shape) {
+            let indices = appearances[shape.text, default: []].map { $0.index }
+            if xl.count + indices.count <= maxXlLines, xl.isDisjoint(with: indices) {
+                xl.formUnion(indices)
+            }
+        }
+        for shape in shapes.compactMap({ $0 }) where shape.chorusHead && !shape.returning && shape.chars.count <= xlPeakLength {
+            take(shape)
+        }
+        for shape in shapes.compactMap({ $0 }) where !shape.returning && shape.chars.count <= xlShortLength {
+            take(shape)
+        }
+        return xl
+    }
     let peaks = shapes.enumerated()
         .compactMap { (i, shape) -> (i: Int, head: Bool)? in
             guard let shape, shape.returning, shape.chars.count <= xlPeakLength else { return nil }
@@ -182,116 +138,65 @@ private func xlLines(shapes: [Shape?]) -> Set<Int> {
     return xl
 }
 
-/// Deterministic fallback direction used when no authored/AI direction exists.
-public func directSongByRules(lines: [String], seed: String) -> SongDirection {
-    let shapes = shapesOf(lines: lines)
-    let xl = xlLines(shapes: shapes)
-    var fonts = FontLimiter()
-    var shown: [Shown] = []
-    var previousKime = false
 
-    let result: [LineDirection] = shapes.enumerated().map { i, shape in
+/// The first pass sets typography, including an xl budget shared by replays.
+private func typeLines(_ shapes: [Shape?], mode: RepeatMode) -> [LineDirection] {
+    let xl = xlLines(shapes: shapes, mode: mode)
+    var fonts = FontLimiter()
+    var shown: [LineDirection] = []
+    var firstType: [String: LineDirection] = [:]
+
+    return shapes.enumerated().map { i, shape in
         guard let shape else {
-            previousKime = false
-            let emptyFont = fonts.limit(.gothic)
             return LineDirection(
-                font: emptyFont, weight: .regular, size: .xs, orientation: .vertical,
+                font: fonts.limit(.gothic), weight: .regular, size: .xs, orientation: .vertical,
                 entrance: .fade, hold: .still, emphasis: [], accent: false, ornament: .none
             )
         }
-
-        let text = shape.text
+        if mode == .replay, let first = firstType[shape.text] {
+            shown.append(first)
+            return first
+        }
         let chars = shape.chars
-        let repeated = shape.repeated
-        let returning = shape.returning
         let length = chars.count
-        let previous = shown.last
-
+        let promoted = mode == .promote && shape.returning
         let wanted: FontKey
         if ratio(chars, isHan) >= kanjiMinchoRatio { wanted = .mincho }
-        else if isExclaim(text) || repeated { wanted = .gothicHeavy }
+        else if isExclaim(shape.text) || shape.repeated { wanted = .gothicHeavy }
         else { wanted = .gothic }
         let font = fonts.limit(wanted)
 
-        // Size: the xl budget, a returning line one step up, an ordinary
-        // line stepped away from the size of the line before it.
-        let size: DirectionSize
-        if xl.contains(i) {
-            size = .xl
-        } else if returning {
-            size = stepUp(baseSize(length))
-        } else {
-            var s = baseSize(length)
-            if !repeated, previous?.size == s { s = contrast(s, length: length) }
-            size = s
-        }
+        var size = baseSize(length)
+        if xl.contains(i) { size = .xl }
+        else if promoted { size = stepUp(size) }
+        else if !shape.repeated, shown.last?.size == size { size = contrast(size, length: length) }
 
-        // Orientation: Latin and long lines lie down; the rest stand, except
-        // that a third standing line in a row (short enough) lies down.
-        let orientation: LineOrientationX
-        if ratio(chars, isAsciiAlnum) >= 0.5 || length > longLength {
-            orientation = .horizontal
-        } else {
-            let lastTwo = shown.suffix(2)
-            let run = lastTwo.count == 2 && lastTwo.allSatisfy { $0.orientation == .vertical }
-            orientation = run && length <= flipLength ? .horizontal : .vertical
-        }
-
-        // Use the promote-mode kime gates for the supported entrances.
-        let kime = shape.chorusHead || returning || text.hasSuffix("!") || text.hasSuffix("！")
-        let recent = shown.suffix(entranceMemory).map(\.entrance)
-        let peaks = peakEntrances.filter { e in
-            if e == .gather { return length <= longLength }
-            if e == .kakejiku { return orientation == .vertical || length > longLength }
-            return true
-        }
-        let calm = calmEntrances.filter { length <= trackMaxLength || ($0 != .trackIn && $0 != .trackOut) }
-        let preferred = characterEntrances(chars: chars, text: text).filter { calm.contains($0) }
-        let candidates = (kime && !previousKime ? rotated(peaks, key: "\(text):peak") : [])
-            + rotated(preferred, key: "\(seed):\(i):prefer")
-            + rotated(calm, key: "\(seed):\(i):entrance")
-        let entrance = candidates.first { !recent.contains($0) } ?? .fade
-        previousKime = kime
-
-        let hold: Hold = returning
-            ? .pulse
-            : (rotated(holdPool, key: "\(seed):\(i):hold").first { $0 != previous?.hold } ?? .still)
-
-        let placement: Placement = returning
-            ? .center
-            : (rotated(placementPool, key: "\(seed):\(i):placement").first { $0 != previous?.placement } ?? .center)
-
-        shown.append(Shown(entrance: entrance, hold: hold, size: size, orientation: orientation, placement: placement))
-
-        let firstHan = chars.firstIndex(where: isHan)
-        let ornament: Ornament = returning
-            ? signatureOrnaments[Int(fnv1a(text) % UInt32(signatureOrnaments.count))]
-            : (size == .xl ? .rule : .none)
-
-        return LineDirection(
-            font: font,
-            weight: font == .gothicHeavy || (returning && font == .gothic) ? .bold : .regular,
-            size: size,
-            orientation: orientation,
-            entrance: entrance,
-            hold: hold,
-            emphasis: returning ? peakEmphasis(chars: chars) : (firstHan.map { [$0] } ?? []),
-            // A line sung twice or more is "chorus-like": it takes the
-            // accent and joins the surge passages, every time.
-            accent: repeated,
-            ornament: ornament,
-            placement: placement
+        let lastTwo = shown.suffix(2)
+        let flip = length <= flipLength && lastTwo.count == 2 && lastTwo.allSatisfy { $0.orientation == .vertical }
+        let horizontal = ratio(chars, isAsciiAlnum) >= 0.5 || length > longLength || flip
+        let type = LineDirection(
+            font: font, weight: font == .gothicHeavy || (promoted && font == .gothic) ? .bold : .regular,
+            size: size, orientation: horizontal ? .horizontal : .vertical,
+            entrance: .fade, hold: .still,
+            emphasis: promoted ? peakEmphasis(chars: chars) : (chars.firstIndex(where: isHan).map { [$0] } ?? []),
+            accent: shape.repeated, ornament: .none
         )
+        firstType[shape.text] = type
+        shown.append(type)
+        return type
     }
+}
 
-    // Colour and material come from the family the lyrics point to.
+/// Deterministic fallback direction used when no authored/AI direction exists.
+public func directSongByRules(lines: [String], seed: String) -> SongDirection {
+    let mode = repeatModeFor(seed)
+    let shapes = shapesOf(lines: lines)
+    let types = typeLines(shapes, mode: mode)
+    let traits = lineTraitsOf(shapes, mode: mode)
+    let directed = directLineParts(types: types, traits: traits, seed: seed, mode: mode)
     let family = paletteFamilyFor(lines: lines, seed: seed)
-
     return SongDirection(
-        palette: family.palette,
-        texture: family.texture,
-        tempoFeel: .sway,
-        idleGlyphs: SongDirection.defaultIdleGlyphs,
-        lines: result
+        palette: family.palette, texture: family.texture, tempoFeel: .sway,
+        idleGlyphs: SongDirection.defaultIdleGlyphs, lines: directed, repeatMode: mode
     )
 }

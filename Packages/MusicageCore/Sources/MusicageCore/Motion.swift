@@ -47,7 +47,9 @@ public enum Entrance: String, CaseIterable, Sendable {
     case slide
     // Design spec §9.2 (build 15c): the hanging scroll let down over the
     // line, the letter-spacing closing in, the letter-spacing opening out.
-    case kakejiku
+    case kakejiku, unroll
+    case underLift = "under-lift"
+    case kanjiFirst = "kanji-first"
     case trackIn = "track-in"
     case trackOut = "track-out"
 }
@@ -71,6 +73,8 @@ public enum LineExit: String, CaseIterable, Sendable {
     case auto
     case proofDelete = "proof-delete"
     case condense
+    case underSink = "under-sink"
+    case keyLast = "key-last"
 }
 
 public enum Hold: String, CaseIterable, Sendable {
@@ -82,7 +86,7 @@ public enum Hold: String, CaseIterable, Sendable {
     /// Design spec §9.2 (build 15c): the block hangs from a thread and
     /// sways like the paper strip of a wind chime (the stage swings the
     /// block; the glyphs themselves rest).
-    case furin
+    case furin, notan
 }
 
 public struct MotionInput: Sendable {
@@ -134,6 +138,8 @@ public struct MotionInput: Sendable {
     public var emY: Double
     /// From the glyph's origin to its block's centre x, px (`condense`).
     public var centerDx: Double
+    public var leadingGlyph: Bool
+    public var notanAtExitMs: Double?
 
     public init(
         entrance: Entrance = .cut,
@@ -162,7 +168,9 @@ public struct MotionInput: Sendable {
         trackY: Double = 0,
         emX: Double = 0,
         emY: Double = 0,
-        centerDx: Double = 0
+        centerDx: Double = 0,
+        leadingGlyph: Bool = false,
+        notanAtExitMs: Double? = nil
     ) {
         self.entrance = entrance
         self.hold = hold
@@ -191,6 +199,8 @@ public struct MotionInput: Sendable {
         self.emX = emX
         self.emY = emY
         self.centerDx = centerDx
+        self.leadingGlyph = leadingGlyph
+        self.notanAtExitMs = notanAtExitMs
     }
 }
 
@@ -213,10 +223,19 @@ public enum Motion {
         // Design spec §9.2 (build 15c). kakejiku: the rod's roll down the
         // block (two beats at most on a grid, see entranceDurationMs); the
         // tracking entrances: the whole line at once.
-        case .kakejiku: return 800
+        case .kakejiku, .unroll: return 800
+        case .underLift: return 600
+        case .kanjiFirst: return kanjiFirstDelayMs + kanjiFirstRampMs
         case .trackIn: return 600
         case .trackOut: return 500
         }
+    }
+
+    static let kanjiFirstDelayMs: Double = 180
+    static let kanjiFirstRampMs: Double = 300
+
+    public static func leadsKanjiFirst(_ scalar: Unicode.Scalar) -> Bool {
+        glyphKind(scalar) == .kanji || (0x30...0x39).contains(scalar.value) || (0xFF10...0xFF19).contains(scalar.value)
     }
 
     static let scatterStaggerMs: Double = 40
@@ -281,7 +300,7 @@ public enum Motion {
             return cappedStagger(step: printStaggerMs, spreadMax: printSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
         case .slide:
             return cappedStagger(step: slideStaggerMs, spreadMax: slideSpreadMaxMs, glyphIndex: glyphIndex, glyphCount: glyphCount)
-        case .cut, .drop, .rise, .fade, .gather, .kakejiku, .trackIn, .trackOut:
+        case .cut, .drop, .rise, .fade, .gather, .kakejiku, .unroll, .underLift, .kanjiFirst, .trackIn, .trackOut:
             return 0
         }
     }
@@ -316,7 +335,7 @@ public enum Motion {
         case .trace, .print: return .trace
         // The build 15c entrances have no exit of their own to mirror: the
         // line fades unless its direction names an exit.
-        case .fade, .kakejiku, .trackIn, .trackOut: return .fade
+        case .fade, .kakejiku, .unroll, .underLift, .kanjiFirst, .trackIn, .trackOut: return .fade
         case .cut: return .cut
         case .slide: return .slide
         }
@@ -329,7 +348,7 @@ public enum Motion {
     public static func exitDurationMs(
         _ entrance: Entrance, glyphCount: Int, periodMs: Double, exit: LineExit = .auto
     ) -> Double {
-        if exit == .proofDelete || exit == .condense {
+        if exit != .auto {
             return periodMs > 0 && periodMs < partExitMs ? periodMs : partExitMs
         }
         let natural: Double
@@ -354,8 +373,12 @@ public enum Motion {
     public static func fittedDirection(
         _ direction: LineDirection, glyphCount: Int, periodMs: Double, displayMs: Double?
     ) -> LineDirection {
-        guard let displayMs else { return direction }
         var fitted = direction
+        if fitted.exit == .proofDelete && periodMs > 0 && periodMs < 400 && glyphCount > 10 {
+            fitted.exit = .auto
+        }
+        if fitted.entrance == .underLift && fitted.ornament != .none { fitted.entrance = .fade }
+        guard let displayMs else { return fitted }
         let limit = 0.92 * max(0, displayMs)
         func overBudget() -> Bool {
             let enter = entranceDurationMs(fitted.entrance, glyphCount: glyphCount, periodMs: periodMs)
@@ -408,6 +431,10 @@ public enum Motion {
             )
         }
         let p = clamp01(input.elapsedMs / duration)
+        if exit == .underSink { return GlyphTransform(opacity: p < 1 ? 1 : 0) }
+        if exit == .keyLast {
+            return GlyphTransform(opacity: 1 - clamp01(2 * p - (input.emphasized ? 1 : 0)))
+        }
         switch exitForEntrance(input.entrance) {
         case .fall:
             return GlyphTransform(dy: 60 * p * p, opacity: 1 - p)
@@ -437,7 +464,7 @@ public enum Motion {
     /// last glyph's stagger. kakejiku: the rod's fixed roll, or two beats
     /// when that is shorter.
     public static func entranceDurationMs(_ entrance: Entrance, glyphCount: Int, periodMs: Double = 0) -> Double {
-        if entrance == .kakejiku {
+        if entrance == .kakejiku || entrance == .unroll {
             let natural = entranceDurationMsBase(.kakejiku)
             let cap = kakejikuMaxBeats * periodMs
             return periodMs > 0 && cap < natural ? cap : natural
@@ -470,6 +497,12 @@ public enum Motion {
         return sin(((phase - anticipationStart) / (1 - anticipationStart)) * Double.pi)
     }
 
+    private static func notanOpacity(_ elapsedMs: Double, glyphIndex: Int, glyphCount: Int) -> Double {
+        let position = Double(glyphIndex) / Double(max(2, glyphCount - 1))
+        let cycle = max(0, elapsedMs) / 6000 - position
+        return 1 - 0.09 * (1 - cos(2 * Double.pi * cycle))
+    }
+
     public static func glyphTransform(_ input: MotionInput) -> GlyphTransform {
         var dx: Double = 0
         var dy: Double = 0
@@ -481,7 +514,11 @@ public enum Motion {
             return GlyphTransform(dx: dx, dy: dy, scale: scale, opacity: input.exiting ? 0 : 1, rotateDeg: rotateDeg)
         }
         if input.exiting {
-            return exitTransform(input)
+            var leaving = exitTransform(input)
+            if let frozen = input.notanAtExitMs {
+                leaving.opacity *= notanOpacity(frozen, glyphIndex: input.glyphIndex, glyphCount: input.glyphCount)
+            }
+            return leaving
         }
 
         let entrance = input.entrance
@@ -506,6 +543,11 @@ public enum Motion {
             }
             dy = (entrance == .drop ? -40 : 24) * (1 - s)
             opacity = clamp01(s)
+        case .kanjiFirst:
+            let delay = input.leadingGlyph ? 0 : kanjiFirstDelayMs
+            let local = clamp01((elapsedMs - delay) / kanjiFirstRampMs)
+            dy = (input.leadingGlyph ? -24 : 2) * (1 - easeOut(local))
+            opacity = local
         case .scatter:
             let delay = staggerMs(entrance, glyphIndex: glyphIndex, glyphCount: input.glyphCount, periodMs: input.periodMs)
             let s = spring((elapsedMs - delay) / entranceDurationMsBase(.scatter))
@@ -545,13 +587,15 @@ public enum Motion {
             dx = input.trackX * (1 - e)
             dy = input.trackY * (1 - e)
             opacity = entrance == .trackIn ? e : clamp01(elapsedMs / trackOutInkMs)
-        case .kakejiku, .cut:
+        case .kakejiku, .unroll, .underLift, .cut:
             // kakejiku: the glyphs neither move nor fade; the stage reveals
             // them under the rod with a clip.
             break
         }
 
-        if input.hold != .still,
+        if input.hold == .notan {
+            opacity *= notanOpacity(elapsedMs, glyphIndex: glyphIndex, glyphCount: input.glyphCount)
+        } else if input.hold != .still,
            entranceDone(entrance, glyphCount: input.glyphCount, elapsedMs: elapsedMs, periodMs: input.periodMs) {
             // Never look synced on a guess: everything the beat drives is
             // quartered while the engine's confidence is low.

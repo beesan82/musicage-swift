@@ -155,3 +155,20 @@ public func contrastRatio(_ a: String, _ b: String) -> Double {
     let lb = relativeLuminance(b)
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
+
+/// Rank the exits without pairing the two endings that leave a rule.
+func sectionExitPalette(_ scores: [(LineExit, Double)]) -> [LineExit] {
+    var exits: [LineExit] = []
+    for (exit, weight) in scores.sorted(by: { $0.1 > $1.1 }) {
+        if exits.count == 2 || weight <= 0 { break }
+        if (exit == .underSink && exits.contains(.condense)) ||
+           (exit == .condense && exits.contains(.underSink)) { continue }
+        exits.append(exit)
+    }
+    return exits
+}
+
+func returningMark(_ text: String, boutenFits: Bool) -> Ornament {
+    let marks: [Ornament] = boutenFits ? [.frame, .circle, .bouten] : [.frame, .circle]
+    return marks[Int(fnv1a(text) % UInt32(marks.count))]
+}

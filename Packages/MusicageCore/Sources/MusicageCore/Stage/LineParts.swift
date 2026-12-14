@@ -221,6 +221,36 @@ public enum LineParts {
         return moved
     }
 
+    // The lift and sink share a rule and a clip at the far edge of the block.
+    public static func underRuleFrame(
+        span: Double, elapsedMs: Double, leavingMs: Double? = nil
+    ) -> (offset: Double, ruleScale: Double, opacity: Double, visible: Bool) {
+        let progress = leavingMs.map { $0 > 0 ? clamp01(elapsedMs / $0) : 1 }
+        let time = progress.map { (1 - $0) * 800 } ?? elapsedMs
+        let rise = clamp01((time - 200) / 400)
+        let scale = clamp01(time / 200)
+        return (
+            span * (1 - easeOut(rise)),
+            progress.map { min(4 * $0, scale) } ?? scale,
+            progress == nil ? 0.6 * (1 - clamp01((time - 600) / 200)) : 0.6,
+            progress.map { $0 < 0.75 } ?? (time > 200)
+        )
+    }
+
+    static let boutenDiameterEm = 0.12
+
+    public static func boutenDots(
+        _ glyphs: [PlacedGlyph], emphasis: Set<Int>, vertical: Bool, measure: GlyphMeasure
+    ) -> [SpikeRect] {
+        glyphs.filter { emphasis.contains($0.index) }.map { glyph in
+            let cell = glyphCell(glyph, vertical: vertical, measure: measure)
+            let d = glyph.sizePx * boutenDiameterEm
+            let cx = vertical ? cell.x + cell.width + d : cell.x + cell.width / 2
+            let cy = vertical ? cell.y + cell.height / 2 : cell.y - d
+            return SpikeRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)
+        }
+    }
+
     // MARK: kakejiku (the hanging scroll)
 
     /// The rod: a 2px accent bar reaching this far past each side of the block, a small knob on each end.
