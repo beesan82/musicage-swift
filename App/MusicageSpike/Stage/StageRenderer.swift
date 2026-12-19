@@ -303,6 +303,12 @@ final class StageRenderer {
             drawSynced(model: model, settings: settings, in: &context, area: area, viewport: viewport, palette: palette, now: now, reduceMotion: reduceMotion)
             if interludeShowsClock(songPattern: stagePattern(model), drawable: PatternRegistry.isDrawable) {
                 drawIdle(model: model, in: &context, viewport: viewport, palette: palette, now: now, date: date, reduceMotion: reduceMotion)
+            } else if let track = model.recognition.result?.track {
+                let caption = IdleCaption(
+                    text: captionText(IdleTrack(title: track.title, artist: track.artist)),
+                    x: area.left, y: area.captionBaseline, sizePx: viewport.width * DirectionSize.xs.ratio
+                )
+                drawCaption(caption, inks: StageInks(palette: palette, surge: model.surgeValue), in: &context)
             }
         case .idle:
             plate = nil
@@ -1158,8 +1164,6 @@ final class StageRenderer {
         clockDiagnostic = "時計グリフ \(clockGlyphs.count) 字"
             + (builder.usedFallbackFont ? "（フォント代替あり）" : "（同梱フォント）")
         let inks = StageInks(palette: palette, surge: model.surgeValue)
-        let ink = color(inks.ink)
-        let accent = color(inks.accent)
 
         // The clock rises when idle comes on (and again once the drop's
         // scatter has run its course); a ticking second never restarts it.
@@ -1194,24 +1198,30 @@ final class StageRenderer {
             }
         }
 
-        // The caption (the recognized track while the room is quiet): the
-        // 12x2 accent rule above gothic xs at caption strength.
         if let caption = clockCaption {
-            let file = builder.fontFile(ClockConstants.textFace, .regular)
-            let ascent = builder.metrics(
-                file: file, scalar: "0".unicodeScalars.first!, sizePx: caption.sizePx
-            ).ascent
-            context.fill(
-                Path(CGRect(
-                    x: caption.x, y: caption.y + ascent - captionRuleGap - captionRuleHeight,
-                    width: captionRuleWidth, height: captionRuleHeight
-                )),
-                with: .color(accent)
-            )
-            var c = context
-            c.opacity = captionOpacity
-            drawRow(caption.text, file: file, sizePx: caption.sizePx, x: caption.x, baseline: caption.y, in: &c, color: ink)
+            drawCaption(caption, inks: inks, in: &context)
         }
+    }
+
+    /// The recognized track's caption: a 12x2 accent rule above gothic xs.
+    private func drawCaption(_ caption: IdleCaption, inks: StageInks, in context: inout GraphicsContext) {
+        let file = builder.fontFile(ClockConstants.textFace, .regular)
+        let ascent = builder.metrics(
+            file: file, scalar: "0".unicodeScalars.first!, sizePx: caption.sizePx
+        ).ascent
+        context.fill(
+            Path(CGRect(
+                x: caption.x, y: caption.y + ascent - captionRuleGap - captionRuleHeight,
+                width: captionRuleWidth, height: captionRuleHeight
+            )),
+            with: .color(color(inks.accent))
+        )
+        var c = context
+        c.opacity = captionOpacity
+        drawRow(
+            caption.text, file: file, sizePx: caption.sizePx, x: caption.x, baseline: caption.y,
+            in: &c, color: color(inks.ink)
+        )
     }
 
     /// The wall clock (idleComposition.ts): HH:MM in mincho-old fitted to

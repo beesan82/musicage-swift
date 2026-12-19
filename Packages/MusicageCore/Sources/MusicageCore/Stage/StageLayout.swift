@@ -86,6 +86,11 @@ public enum StageLayout {
         /// Micro typesetting's space before the glyph, px (0 without it).
         var lead: Double
         var metrics: GlyphMetrics
+
+        /// A rotated glyph's advance runs down the column.
+        var verticalHeight: Double {
+            VerticalRules.isRotated(scalar) ? max(sizePx, metrics.advance) : sizePx
+        }
     }
 
     private struct Slot {
@@ -183,7 +188,7 @@ public enum StageLayout {
         let usableWidth = area.right - area.left
         let vertical = direction.orientation == .vertical
         let slots = vertical
-            ? wrap(cells: cells, extentOf: { $0.sizePx }, limit: usableHeight)
+            ? wrap(cells: cells, extentOf: { $0.verticalHeight }, limit: usableHeight)
             : wrap(cells: cells, extentOf: { $0.metrics.advance }, limit: usableWidth)
         let columns = (slots.map(\.line).max() ?? 0) + 1
 
@@ -194,9 +199,13 @@ public enum StageLayout {
                 let cell = slot.cell
                 let centerX = (area.left + area.right) / 2 - Double(slot.line) * sizePx * columnGap
                 let cellTop = top + slot.offset
-                let o = VerticalRules.verticalOrigin(cell.scalar, metrics: cell.metrics, sizePx: cell.sizePx, centerX: centerX, cellTop: cellTop)
+                let height = cell.verticalHeight
+                let o = VerticalRules.verticalOrigin(
+                    cell.scalar, metrics: cell.metrics, sizePx: cell.sizePx, centerX: centerX,
+                    cellTop: cellTop + (height - cell.sizePx) / 2
+                )
                 glyphs.append(PlacedGlyph(scalar: cell.scalar, index: cell.index, x: o.x, y: o.y, rotateDeg: o.rotateDeg, sizePx: cell.sizePx, metrics: cell.metrics, line: slot.line))
-                boxes.append(SpikeRect(x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height: cell.sizePx))
+                boxes.append(SpikeRect(x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height: height))
             }
         } else {
             let first = cells.first { !$0.space }!

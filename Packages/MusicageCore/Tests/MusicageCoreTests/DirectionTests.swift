@@ -382,6 +382,30 @@ final class StageLayoutTests: XCTestCase {
         XCTAssertEqual(layout.bounds.width, layout.sizePx, accuracy: 1e-9)
     }
 
+    func testWideRotatedGlyphUsesItsAdvanceForSpacingBoundsAndWrapping() {
+        let wideMeasure: GlyphMeasure = { scalar, sizePx in
+            GlyphMetrics(advance: scalar == "W" ? 1.5 * sizePx : sizePx,
+                         ascent: -0.8 * sizePx, descent: 0.2 * sizePx)
+        }
+        let layout = StageLayout.layoutLine(
+            text: "WW", direction: direction(size: .m), viewportWidth: 400, measure: wideMeasure, area: area
+        )
+        XCTAssertEqual(layout.columns, 1)
+        XCTAssertEqual(layout.glyphs[0].rotateDeg, 90)
+        XCTAssertEqual(layout.glyphs[0].y, area.top, accuracy: 1e-9)
+        XCTAssertEqual(layout.glyphs[1].y, area.top + 48, accuracy: 1e-9)
+        XCTAssertEqual(layout.bounds.height, 96, accuracy: 1e-9)
+
+        var shortArea = area
+        shortArea.bottom = area.top + 80
+        let wrapped = StageLayout.layoutLine(
+            text: "WW", direction: direction(size: .m), viewportWidth: 400, measure: wideMeasure, area: shortArea
+        )
+        XCTAssertEqual(wrapped.columns, 2)
+        XCTAssertEqual(wrapped.glyphs.map(\.line), [0, 1])
+        XCTAssertEqual(wrapped.bounds.height, 48, accuracy: 1e-9)
+    }
+
     func testLongVerticalLineStepsDownInsteadOfWrappingPastTwoColumns() {
         // At xl (62.4 px cells) 20 glyphs need 3 columns in 500 pt; the
         // layout retries smaller until two columns hold it.

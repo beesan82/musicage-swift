@@ -131,6 +131,13 @@ public struct IdleCaption: Equatable, Sendable {
     public var x: Double
     public var y: Double
     public var sizePx: Double
+
+    public init(text: String, x: Double, y: Double, sizePx: Double) {
+        self.text = text
+        self.x = x
+        self.y = y
+        self.sizePx = sizePx
+    }
 }
 
 public struct IdleComposition: Equatable, Sendable {
