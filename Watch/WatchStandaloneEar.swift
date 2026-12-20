@@ -115,6 +115,10 @@ final class WatchStandaloneEar {
     @ObservationIgnored private var pendingMatchDetail: String?
     /// The listening meter's state; fed per ear frame, read per draw.
     @ObservationIgnored private var meter = WatchListenMeter()
+    @ObservationIgnored private var currentLanternSeed: UInt32?
+    @ObservationIgnored private var lanternEnvelopeLevel = 0.0
+    @ObservationIgnored private var lanternTimeMs = 0.0
+    @ObservationIgnored private var lastLanternStepMs: Double?
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     /// The song being followed: track, timed lines, and the anchor rules.
     private let follow = LyricFollowSession()
@@ -267,6 +271,33 @@ final class WatchStandaloneEar {
     /// TimelineView calls this each time it draws the row.
     func meterReading(nowMs: Double) -> WatchMeterReading {
         meter.step(nowMs: nowMs)
+    }
+
+    /// The lantern follows the same RMS and silence gate as the meter row,
+    /// with its own clock and envelope.
+    func lanternReading(seed: UInt32, nowMs: Double) -> Double {
+        if seed != currentLanternSeed {
+            currentLanternSeed = seed
+            lanternEnvelopeLevel = 0
+            lanternTimeMs = 0
+            lastLanternStepMs = nil
+        }
+
+        let dt = frameDt(nowMs - (lastLanternStepMs ?? nowMs))
+        lastLanternStepMs = nowMs
+        lanternEnvelopeLevel = lanternEnvelope(
+            lanternEnvelopeLevel,
+            energy: meter.envelopeRms,
+            silence: meter.silent(nowMs: nowMs) ? 1 : 0,
+            gain: meter.gain,
+            dtMs: dt
+        )
+        if lanternEnvelopeLevel > 0 { lanternTimeMs += dt }
+        return lanternLight(seed: seed, timeMs: lanternTimeMs, envelope: lanternEnvelopeLevel)
+    }
+
+    func pauseLantern() {
+        lastLanternStepMs = nil
     }
 
     /// Whether the face shows the listening meter: the wrist is reading

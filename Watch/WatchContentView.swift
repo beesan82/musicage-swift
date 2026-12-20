@@ -44,6 +44,11 @@ struct WatchContentView: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
         }
+        .background {
+            lanternBackground
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .onAppear {
             // The scene can already be active when the view appears, in
             // which case no change arrives.
@@ -55,6 +60,27 @@ struct WatchContentView: View {
             // even when .background never arrives (the Digital Crown
             // report, 2026-12-03). The rule is ListenPresenceGate.
             ear.setPresence(presence(of: scenePhase))
+        }
+    }
+
+    @ViewBuilder
+    private var lanternBackground: some View {
+        if let track = ear.track {
+            WatchLanternBackground(
+                ear: ear,
+                seed: lanternSeed(artist: track.artist, title: track.title),
+                presence: ear.currentFace() == .none ? .plate : .standard
+            )
+        } else if session.hasReceived {
+            let song = session.nowPlaying
+            let hasLyric = song.lyricLine?.isEmpty == false
+            if hasLyric || song.title?.isEmpty == false {
+                WatchLanternBackground(
+                    ear: ear,
+                    seed: lanternSeed(artist: song.artist ?? "", title: song.title ?? ""),
+                    presence: hasLyric ? .standard : .plate
+                )
+            }
         }
     }
 
@@ -263,6 +289,41 @@ struct WatchContentView: View {
 
     private func clamp(_ value: Double) -> Double {
         min(max(value, 0), 1)
+    }
+}
+
+private struct WatchLanternBackground: View {
+    let ear: WatchStandaloneEar
+    let seed: UInt32
+    let presence: VisualizerPresence
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.scenePhase) private var scenePhase
+
+    private static let stops: [Gradient.Stop] = [
+        .init(color: Color(red: 1, green: 224.0 / 255, blue: 166.0 / 255), location: 0),
+        .init(color: Color(red: 1, green: 181.0 / 255, blue: 81.0 / 255, opacity: 0.42), location: 0.12),
+        .init(color: Color(red: 241.0 / 255, green: 130.0 / 255, blue: 40.0 / 255, opacity: 0.1), location: 0.4),
+        .init(color: Color(red: 218.0 / 255, green: 93.0 / 255, blue: 25.0 / 255, opacity: 0), location: 1),
+    ]
+
+    var body: some View {
+        let still = reduceMotion || luminanceReduced || scenePhase != .active
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: still)) { _ in
+            let light = still
+                ? LanternConstants.restLight
+                : ear.lanternReading(seed: seed, nowMs: MonotonicClock.nowMs())
+            let look = lanternLook(light: light, presence: presence)
+            RadialGradient(
+                stops: Self.stops,
+                center: UnitPoint(x: 0.5, y: 0.61),
+                startRadius: 0,
+                endRadius: CGFloat(look.radius)
+            )
+            .opacity(look.opacity)
+        }
+        .onChange(of: still) { ear.pauseLantern() }
     }
 }
 
