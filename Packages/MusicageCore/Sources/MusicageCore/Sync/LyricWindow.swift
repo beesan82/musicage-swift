@@ -25,17 +25,7 @@ public struct LyricWindow: Equatable, Sendable {
 public func lyricWindow(lines: [LyricLine], positionMs: Double) -> LyricWindow {
     let active = activeLyricIndex(lines: lines, positionMs: positionMs)
 
-    var current: String?
-    if active >= 0 {
-        var index = active
-        while index >= 0 {
-            if !lines[index].text.isEmpty {
-                current = lines[index].text
-                break
-            }
-            index -= 1
-        }
-    }
+    let current = sungLyricIndex(lines: lines, active: active).map { lines[$0].text }
 
     var next: String?
     var index = active + 1
@@ -48,6 +38,20 @@ public func lyricWindow(lines: [LyricLine], positionMs: Double) -> LyricWindow {
     }
 
     return LyricWindow(current: current, next: next)
+}
+
+/// Index of the line shown in the current slot, including across instrumental gaps.
+public func sungLyricIndex(lines: [LyricLine], positionMs: Double) -> Int? {
+    sungLyricIndex(lines: lines, active: activeLyricIndex(lines: lines, positionMs: positionMs))
+}
+
+private func sungLyricIndex(lines: [LyricLine], active: Int) -> Int? {
+    var index = active
+    while index >= 0 {
+        if !lines[index].text.isEmpty { return index }
+        index -= 1
+    }
+    return nil
 }
 
 // Plain (untimed) lyrics have no window. They used to get a static one

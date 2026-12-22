@@ -122,6 +122,10 @@ final class WatchStandaloneEar {
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     /// The song being followed: track, timed lines, and the anchor rules.
     private let follow = LyricFollowSession()
+    private var lyricTypes: [WatchLyricType] = []
+    private(set) var lyricEntranceFrames: [Double] = []
+    private(set) var lyricEntranceAnchor: LyricAnchor?
+
     /// LRCLIB's answers by track for this run of the app (LRU, 64).
     private let lyricsCache = LyricsCache()
 
@@ -328,6 +332,12 @@ final class WatchStandaloneEar {
         face(nowMs: MonotonicClock.nowMs())
     }
 
+    func lyricTypography(at positionMs: Double) -> (type: WatchLyricType, elapsedMs: Double)? {
+        guard let index = sungLyricIndex(lines: follow.lines, positionMs: positionMs),
+              lyricTypes.indices.contains(index) else { return nil }
+        return (lyricTypes[index], positionMs - follow.lines[index].startMs)
+    }
+
     /// The whole text of a held song whose lyrics carry no timing, else
     /// nil. It does not change with the clock, so the view draws it
     /// outside its TimelineView. (Read through `phase`, which is what
@@ -455,12 +465,15 @@ final class WatchStandaloneEar {
         case .anchored, .trackChanged:
             // A new song: its nameplate now, its lyrics when they land.
             track = heard.track
+            lyricTypes = []
+            lyricEntranceFrames = []
+            lyricEntranceAnchor = nil
             diagnostic = nil
             phase = .resolving
             startLookup(for: heard.track)
-        case .reanchored, .ignored:
-            // The same song: at most the anchor moved, and the next draw
-            // reads it.
+        case .reanchored:
+            lyricEntranceAnchor = follow.anchor
+        case .ignored:
             break
         }
         // Every outcome is offered to the complication; the snapshot's
@@ -548,6 +561,18 @@ final class WatchStandaloneEar {
         case .timestamped(_, let syncedLines, _):
             // The anchor stays the follower's; only the lines are taken.
             follow.setLines(syncedLines, forTrackId: track.trackId)
+            lyricTypes = watchLyricTypes(lines: syncedLines, seed: "\(track.artist)/\(track.title)")
+            let frames = zip(syncedLines, lyricTypes).flatMap { line, type -> [Double] in
+                guard !line.text.isEmpty else { return [] }
+                let duration = type.entrance.durationMs
+                let frames = Int(ceil(duration / (1_000.0 / 30)))
+                guard frames > 0 else { return [line.startMs] }
+                return (0...frames).map { frame in
+                    line.startMs + duration * Double(frame) / Double(frames)
+                }
+            }
+            lyricEntranceFrames = Set(frames).sorted()
+            lyricEntranceAnchor = anchor
         case .plain(_, let text):
             // No timing: nothing to follow. The face shows the text as
             // what it is, with a note, instead of two "lines" that never

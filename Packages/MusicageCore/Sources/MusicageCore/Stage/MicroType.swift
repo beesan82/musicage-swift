@@ -53,7 +53,7 @@ public enum GlyphKind: String, Sendable {
 }
 
 private let particles: Set<Unicode.Scalar> = Set("はがをにでとのへも".unicodeScalars)
-private let smallKana: Set<Unicode.Scalar> = Set(
+let smallKana: Set<Unicode.Scalar> = Set(
     "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ".unicodeScalars
 )
 private let closingBrackets: Set<Unicode.Scalar> = Set("」』）)】〉》".unicodeScalars)
