@@ -1,8 +1,44 @@
 import Foundation
 
+// Port of src/visualizer/patterns/lantern.ts (Expo repo): `lantern` 灯り
+// (back pattern). One amber light behind the type, a narrow cream core
+// falling off into a halo; its strength and its radius follow the room's
+// energy through one slow follower, with a breath whose phase is the
+// song's. No flash layer. The Watch (BRIEF21) and the phone's back pattern
+// (BRIEF23, PatternScene.swift) share everything here.
+
 public enum LanternConstants {
     public static let restLight = 0.26
     public static let tauMs = 850.0
+    /// Where the light stands in its area: half way across, 61% down.
+    public static let centreX = 0.5
+    public static let centreY = 0.61
+    /// STOPS: the alpha stops are kept here so the budget uses the same
+    /// profile as the renderers.
+    public static let stops: [LanternStop] = [
+        LanternStop(position: 0, red: 255, green: 224, blue: 166, alpha: 1),
+        LanternStop(position: 0.12, red: 255, green: 181, blue: 81, alpha: 0.42),
+        LanternStop(position: 0.4, red: 241, green: 130, blue: 40, alpha: 0.1),
+        LanternStop(position: 1, red: 218, green: 93, blue: 25, alpha: 0),
+    ]
+}
+
+/// One stop of the light's radial profile: its place along the radius
+/// (0..1), its colour in 0...255 and its alpha.
+public struct LanternStop: Equatable, Sendable {
+    public var position: Double
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+    public var alpha: Double
+
+    public init(position: Double, red: Double, green: Double, blue: Double, alpha: Double) {
+        self.position = position
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
 }
 
 /// The song key used by Expo's lyric stage.
@@ -30,6 +66,19 @@ public func lanternEnvelope(
     return follow(current, level + (1 - level) * 0.14 * beat, dtMs: dtMs, tauMs: LanternConstants.tauMs)
 }
 
+/// The light's reach at a presence. (lanternLook in lantern.ts.)
+public struct LanternRange: Equatable, Sendable {
+    public let minRadius: Double
+    public let maxRadius: Double
+    public let maxOpacity: Double
+}
+
+public func lanternRange(_ presence: VisualizerPresence = .standard) -> LanternRange {
+    presence == .plate
+        ? LanternRange(minRadius: 38, maxRadius: 65, maxOpacity: 0.52)
+        : LanternRange(minRadius: 34, maxRadius: 60, maxOpacity: 0.4)
+}
+
 public struct LanternLook: Equatable, Sendable {
     public let radius: Double
     public let opacity: Double
@@ -37,8 +86,32 @@ public struct LanternLook: Equatable, Sendable {
 
 public func lanternLook(light: Double, presence: VisualizerPresence = .standard) -> LanternLook {
     let strength = vizClamp01(light)
-    let minRadius = presence == .plate ? 38.0 : 34.0
-    let maxRadius = presence == .plate ? 65.0 : 60.0
-    let maxOpacity = presence == .plate ? 0.52 : 0.4
-    return LanternLook(radius: minRadius + (maxRadius - minRadius) * strength, opacity: maxOpacity * strength)
+    let range = lanternRange(presence)
+    return LanternLook(
+        radius: range.minRadius + (range.maxRadius - range.minRadius) * strength,
+        opacity: range.maxOpacity * strength
+    )
+}
+
+/// Upper bound each annulus by its inner alpha, assuming white on black.
+public func lanternWeightedArea(radius: Double) -> Double {
+    let stops = LanternConstants.stops
+    var weighted = 0.0
+    for i in 1..<stops.count {
+        let inner = stops[i - 1]
+        let outer = stops[i]
+        weighted += (outer.position * outer.position - inner.position * inner.position) * inner.alpha
+    }
+    return Double.pi * radius * radius * weighted
+}
+
+/// The worst case (Discipline.swift): the whole light at its largest and
+/// brightest. There is no flash.
+public func lanternBudget(_ presence: VisualizerPresence = .standard) -> VisualizerBudget {
+    let range = lanternRange(presence)
+    return VisualizerBudget(
+        steadyInk: lanternWeightedArea(radius: range.maxRadius) * range.maxOpacity,
+        flashArea: 0,
+        flashInk: 0
+    )
 }

@@ -419,12 +419,13 @@ private struct WatchLanternBackground: View {
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.scenePhase) private var scenePhase
 
-    private static let stops: [Gradient.Stop] = [
-        .init(color: Color(red: 1, green: 224.0 / 255, blue: 166.0 / 255), location: 0),
-        .init(color: Color(red: 1, green: 181.0 / 255, blue: 81.0 / 255, opacity: 0.42), location: 0.12),
-        .init(color: Color(red: 241.0 / 255, green: 130.0 / 255, blue: 40.0 / 255, opacity: 0.1), location: 0.4),
-        .init(color: Color(red: 218.0 / 255, green: 93.0 / 255, blue: 25.0 / 255, opacity: 0), location: 1),
-    ]
+    // The same profile as the phone's back pattern (Lantern.swift).
+    private static let stops: [Gradient.Stop] = LanternConstants.stops.map { stop in
+        Gradient.Stop(
+            color: Color(red: stop.red / 255, green: stop.green / 255, blue: stop.blue / 255, opacity: stop.alpha),
+            location: CGFloat(stop.position)
+        )
+    }
 
     var body: some View {
         let still = reduceMotion || luminanceReduced || scenePhase != .active
@@ -435,7 +436,7 @@ private struct WatchLanternBackground: View {
             let look = lanternLook(light: light, presence: presence)
             RadialGradient(
                 stops: Self.stops,
-                center: UnitPoint(x: 0.5, y: 0.61),
+                center: UnitPoint(x: LanternConstants.centreX, y: LanternConstants.centreY),
                 startRadius: 0,
                 endRadius: CGFloat(look.radius)
             )

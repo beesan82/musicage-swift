@@ -191,7 +191,53 @@ final class SelectPatternTests: XCTestCase {
         var steadySlow = slowQuiet
         steadySlow.bpmSpread = 0.01
         steadySlow.confidence = 0.8
-        XCTAssertEqual(patternCandidates(quantize(steadySlow)), [.tatewaku, .wave])
+        // BRIEF23 (Expo's rules 5): the row shares its pick with `rain`.
+        XCTAssertEqual(patternCandidates(quantize(steadySlow)), [.tatewaku, .wave, .rain])
+        XCTAssertEqual(patternCandidates(quantize(slowQuiet)), [.tatewaku, .wave, .rain])
+    }
+
+    /// BRIEF23 (Expo's rules 6): "a slow, quiet and bass-led song with a
+    /// fair beat shares the quiet row with lantern".
+    func testSlowQuietBassLedFairGetsTheLanternRow() {
+        let warm = makeSummary(
+            bpm: 80, bpmSpread: 0.05, confidence: 0.45, energy: ear(-62),
+            low: ear(-49), mid: ear(-55), high: ear(-66)
+        )
+        XCTAssertEqual(patternCandidates(quantize(warm)), [.tatewaku, .wave, .lantern])
+        // A steady beat sends the bass-led song to the ripple row first, a
+        // loose one to the loose row; neither reaches `lantern`.
+        var steady = warm
+        steady.confidence = 0.8
+        steady.bpmSpread = 0.01
+        XCTAssertEqual(patternCandidates(quantize(steady)), [.ripple, .barsBold])
+        var looseWarm = warm
+        looseWarm.confidence = 0.2
+        XCTAssertEqual(patternCandidates(quantize(looseWarm)), [.wave, .tatewaku])
+        // Louder or faster, the same song leaves the quiet rows altogether.
+        var louder = warm
+        louder.energy = ear(-52)
+        XCTAssertFalse(patternCandidates(quantize(louder)).contains(.lantern))
+        var faster = warm
+        faster.bpm = 110
+        XCTAssertFalse(patternCandidates(quantize(faster)).contains(.lantern))
+    }
+
+    func testRainAndLanternAreTheSeedsThirdPickOfTheirRowsOnly() {
+        let warm = makeSummary(
+            bpm: 80, bpmSpread: 0.05, confidence: 0.45, energy: ear(-62),
+            low: ear(-49), mid: ear(-55), high: ear(-66)
+        )
+        let seeds = (0..<24).map { "架空の人/架空の歌\($0)" }
+        XCTAssertTrue(Set(seeds.map { choosePattern(summary: warm, seed: $0) }).isSubset(of: [.tatewaku, .wave, .lantern]))
+        XCTAssertTrue(Set(seeds.map { choosePattern(summary: slowQuiet, seed: $0) }).isSubset(of: [.tatewaku, .wave, .rain]))
+        for seed in seeds {
+            let third = fnv1a(seed) % 3 == 2
+            XCTAssertEqual(choosePattern(summary: warm, seed: seed) == .lantern, third)
+            XCTAssertEqual(choosePattern(summary: slowQuiet, seed: seed) == .rain, third)
+        }
+        // Each stands in one row and no other.
+        XCTAssertEqual(PatternTable.rows.filter { $0.candidates.contains(.rain) }.count, 1)
+        XCTAssertEqual(PatternTable.rows.filter { $0.candidates.contains(.lantern) }.count, 1)
     }
 
     func testCurtainIsInNoRowRingAndTatewakuInTwoEach() {
@@ -199,7 +245,8 @@ final class SelectPatternTests: XCTestCase {
             PatternTable.rows.filter { row in row.candidates.contains { $0.rawValue == key } }.count
         }
         XCTAssertEqual(rowsWith("curtain"), 0)
-        XCTAssertEqual(rowsWith("tatewaku"), 2)
+        // Three since BRIEF23 split the slow, quiet row in two.
+        XCTAssertEqual(rowsWith("tatewaku"), 3)
         XCTAssertEqual(rowsWith("ring"), 2)
     }
 

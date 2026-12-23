@@ -134,6 +134,9 @@ final class StageRenderer {
         var bounds: SpikeRect = SpikeRect(x: 0, y: 0, width: 0, height: 0)
         /// proof-delete: one slash per glyph, struck from the head.
         var slashes: [ProofSlash] = []
+        /// to-dot: where each glyph ends (the centre of its cell), by its
+        /// position among the glyphs; the ink points are drawn there.
+        var dots: [StagePoint] = []
         /// A furin line leaves at the angle it hung at, about its pivot,
         /// its thread going with it.
         var furinDeg: Double = 0
@@ -423,7 +426,8 @@ final class StageRenderer {
                 selected.ornament = .none
             }
             let lineDirection = Motion.fittedDirection(
-                selected, glyphCount: glyphCount, periodMs: periodMs, displayMs: displayMs
+                selected, glyphCount: glyphCount, periodMs: periodMs, displayMs: displayMs,
+                charCount: line.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
             )
             if let old = current {
                 // The exit's length, read once as it begins; a named exit
@@ -453,6 +457,9 @@ final class StageRenderer {
                     bounds: old.bounds,
                     slashes: old.direction.exit == .proofDelete && !old.fontFile.isEmpty
                         ? LineParts.proofSlashes(old.placed, vertical: vertical, measure: builder.glyphMeasure(file: old.fontFile))
+                        : [],
+                    dots: old.direction.exit == .toDot && !old.fontFile.isEmpty
+                        ? LineParts.toDotCenters(old.placed, vertical: vertical, measure: builder.glyphMeasure(file: old.fontFile))
                         : [],
                     furinDeg: furin && !reduceMotion
                         ? LineParts.furinAngleDeg(elapsedMs: schedule.startedAtMs - furinStartMs(old)) : 0,
@@ -655,7 +662,10 @@ final class StageRenderer {
                     },
                     stroke: exiting.heavy ? heavyStroke(model: model, now: now) : nil,
                     input: { glyph in
-                        MotionInput(
+                        // to-dot: the glyph is carried from its origin to
+                        // its cell's centre (GlyphLayer.tsx dotDx / dotDy).
+                        let dot = exiting.dots.indices.contains(glyph.index) ? exiting.dots[glyph.index] : nil
+                        return MotionInput(
                             entrance: exiting.entrance, hold: .still, elapsedMs: elapsed,
                             glyphIndex: glyph.index, glyphCount: exiting.glyphs.count,
                             emphasized: glyph.emphasized, timeMs: now,
@@ -664,10 +674,28 @@ final class StageRenderer {
                             feel: direction.tempoFeel.factor, confidence: beat.confidence,
                             reducedMotion: reduceMotion, silent: beat.silence,
                             seed: exiting.seed, exiting: true, exit: exiting.exit, leavingMs: duration,
-                            centerDx: glyph.part?.centerDx ?? 0, notanAtExitMs: exiting.notanAtExitMs
+                            centerDx: glyph.part?.centerDx ?? 0, notanAtExitMs: exiting.notanAtExitMs,
+                            dotDx: dot.map { $0.x - Double(glyph.x) } ?? 0,
+                            dotDy: dot.map { $0.y - Double(glyph.y) } ?? 0
                         )
                     }
                 )
+                // to-dot: the ink points the glyphs shrink into, inside the
+                // leaving line's own turn (LineParts.tsx ExitDots: round
+                // points 2 px wide, in the ink).
+                if !exiting.dots.isEmpty {
+                    let dotOpacity = LineParts.toDotOpacity(elapsedMs: elapsed, durationMs: duration)
+                    if dotOpacity > 0 {
+                        var c = leaving
+                        c.opacity = dotOpacity
+                        let w = LineParts.toDotWidth
+                        var path = Path()
+                        for dot in exiting.dots {
+                            path.addEllipse(in: CGRect(x: dot.x - w / 2, y: dot.y - w / 2, width: w, height: w))
+                        }
+                        c.fill(path, with: .color(ink))
+                    }
+                }
                 // proof-delete: the slashes over the leaving line, above its
                 // glyphs; each grows from its upper right end on its turn.
                 if !exiting.slashes.isEmpty {
@@ -1360,7 +1388,9 @@ final class StageRenderer {
         let songKey = model.recognition.result?.track.map { "viz-song:\($0.artist)/\($0.title)" } ?? "viz-none"
         if songKey != vizSongKey {
             vizSongKey = songKey
-            vizRunner = PatternRunner()
+            // The song's seed places its rain and phases its lantern
+            // (LyricStage.tsx `songSeed={fnv1a(vizKey)}`).
+            vizRunner = PatternRunner(songSeed: fnv1a(songKey))
             vizKey = plan.key
             vizLeaving = nil
         } else if plan.key != vizKey {
@@ -1482,6 +1512,28 @@ final class StageRenderer {
                 case .rect(let box):
                     guard box.width > 0, box.height > 0 else { continue }
                     c.fill(Path(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)), with: shading)
+                case .disc(let cx, let cy, let r):
+                    guard r > 0 else { continue }
+                    c.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: shading)
+                case .glow(let cx, let cy, let r, let stops):
+                    // The lantern keeps its own amber whatever the palette
+                    // (LanternPattern.tsx RadialGradient).
+                    guard r > 0 else { continue }
+                    let gradient = Gradient(stops: stops.map { stop in
+                        Gradient.Stop(
+                            color: Color(
+                                red: stop.red / 255, green: stop.green / 255, blue: stop.blue / 255,
+                                opacity: stop.alpha
+                            ),
+                            location: CGFloat(stop.position)
+                        )
+                    })
+                    c.fill(
+                        Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
+                        with: .radialGradient(
+                            gradient, center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: CGFloat(r)
+                        )
+                    )
                 }
             }
             // E3 + M3: each hole opens or closes about its own centre with

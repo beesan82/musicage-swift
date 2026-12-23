@@ -106,6 +106,9 @@ func lineTraitsOf(_ shapes: [Shape?], mode: RepeatMode) -> [LineTraits?] {
     return traits
 }
 
+/// TO_DOT_MAX_LENGTH: `to-dot` suits lines of at most this many code points.
+let toDotMaxLength = 6
+
 func keyLastFits(_ chars: [DirectionChar], emphasis: [Int]) -> Bool {
     chars.count >= 4 && emphasis.contains { chars.indices.contains($0) && isHan(chars[$0]) }
 }

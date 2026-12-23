@@ -34,6 +34,11 @@ public enum VizShape: Equatable, Sendable {
     case circle(cx: Double, cy: Double, r: Double)
     /// A filled rectangle.
     case rect(VizBox)
+    /// A filled circle (the rain's falling dot).
+    case disc(cx: Double, cy: Double, r: Double)
+    /// A circle filled with a radial gradient from its centre to `r`, in
+    /// the stops' own colours rather than the stage's ink (the lantern).
+    case glow(cx: Double, cy: Double, r: Double, stops: [LanternStop])
 }
 
 /// One element of a pattern: its shape, stroke, opacity and colour.
@@ -152,6 +157,24 @@ public struct RippleState: Equatable, Sendable {
     public init() {}
 }
 
+/// `rain`'s running values (patternState.ts `rain`): the ripple's, and the
+/// song's next drop index.
+public struct RainState: Equatable, Sendable {
+    public var ripple = RippleState()
+    public var nextIndex = 0
+
+    public init() {}
+}
+
+/// `lantern`'s running values (patternState.ts `lantern`).
+public struct LanternState: Equatable, Sendable {
+    /// The breath's clock, ms: moves only while the envelope is above 0.
+    public var clock: Double = 0
+    public var envelope: Double = 0
+
+    public init() {}
+}
+
 /// The band meter's running values (BandMeter.tsx): the three followers,
 /// `bars-bold`'s peak table and the kick's flash.
 public struct MeterState: Equatable, Sendable {
@@ -172,11 +195,19 @@ public struct PatternRunner: Equatable, Sendable {
     public var meter = MeterState()
     public var wave = WaveState()
     public var ripple = RippleState()
+    public var rain = RainState()
+    public var lantern = LanternState()
     public var ring = RingState()
     public var tatewaku = TatewakuState()
     public var landscape = LandscapeState()
+    /// The song's seed (LyricStage.tsx `fnv1a(vizKey)`, the key being
+    /// `viz-song:artist/title` or `viz-none`): where its rain falls and the
+    /// phase its lantern breathes in.
+    public var songSeed: UInt32
 
-    public init() {}
+    public init(songSeed: UInt32 = 0) {
+        self.songSeed = songSeed
+    }
 
     // MARK: - Frame
 
@@ -200,6 +231,8 @@ public struct PatternRunner: Equatable, Sendable {
             switch key {
             case .wave: stepWave(input: input, dtMs: dtMs)
             case .ripple: stepRipple(input: input, geometry: geometry, dtMs: dtMs)
+            case .rain: stepRain(input: input, geometry: geometry, dtMs: dtMs)
+            case .lantern: stepLantern(input: input, geometry: geometry, dtMs: dtMs)
             case .ring: stepRing(input: input, dtMs: dtMs)
             case .tatewaku: stepTatewaku(input: input, dtMs: dtMs)
             case .landscape: stepLandscape(input: input, dtMs: dtMs)
@@ -233,7 +266,7 @@ public struct PatternRunner: Equatable, Sendable {
         case .landscape:
             landscape.speed = 0
             landscape.boost = 0
-        case .ripple, .stipple:
+        case .ripple, .rain, .lantern, .stipple:
             break
         }
     }
@@ -299,6 +332,45 @@ public struct PatternRunner: Equatable, Sendable {
         }
     }
 
+    /// RainPattern.tsx's frame: the ripple's frame decides the kick and
+    /// moves the clock; a kick bears one to three drops on the song's next
+    /// sites. Nothing runs without a print area.
+    private mutating func stepRain(input: VizFrameInput, geometry: VizGeometry, dtMs: Double) {
+        guard let area = geometry.area else { return }
+        let f = rippleFrame(
+            clock: rain.ripple.clock, rings: rain.ripple.rings, onsetSeenAtMs: rain.ripple.onsetSeenAtMs,
+            lastKickAtMs: rain.ripple.lastKickAtMs, onsetAtMs: input.onsetAtMs, low: input.low,
+            silence: input.silence, gain: input.gain, dtMs: dtMs
+        )
+        rain.ripple.onsetSeenAtMs = f.onsetSeenAtMs
+        if f.settled { return }
+        rain.ripple.clock = f.clock
+        if f.kick {
+            rain.ripple.lastKickAtMs = f.lastKickAtMs
+            let birth = rainBirth(
+                rain.ripple.rings, now: f.clock, seed: songSeed, index: rain.nextIndex,
+                reading: bandTarget(input.energy, silence: input.silence, gain: input.gain), area: area
+            )
+            rain.ripple.rings = birth.rings
+            rain.nextIndex = birth.nextIndex
+        }
+    }
+
+    /// LanternPattern.tsx's frame: the envelope follows the room; the
+    /// breath's clock moves only while there is light to breathe. Nothing
+    /// runs without a print area.
+    private mutating func stepLantern(input: VizFrameInput, geometry: VizGeometry, dtMs: Double) {
+        if geometry.area == nil { return }
+        let dt = frameDt(dtMs)
+        if dt == 0 { return }
+        let next = lanternEnvelope(
+            lantern.envelope, energy: input.energy, pulse: input.pulse, confidence: input.confidence,
+            silence: input.silence, gain: input.gain, dtMs: dt
+        )
+        lantern.envelope = next
+        if next > 0 { lantern.clock += dt }
+    }
+
     private mutating func stepRing(input: VizFrameInput, dtMs: Double) {
         let f = ringFrame(ring, RingInput(
             low: input.low, mid: input.mid, high: input.high, onsetAtMs: input.onsetAtMs,
@@ -341,6 +413,8 @@ public struct PatternRunner: Equatable, Sendable {
         case .barsBold: return meterDrawing(.barsBold, row: geometry.row, presence: presence)
         case .wave: return waveDrawing(row: geometry.row, presence: presence, reducedMotion: reducedMotion)
         case .ripple: return rippleDrawing(geometry: geometry, presence: presence, reducedMotion: reducedMotion)
+        case .rain: return rainDrawing(area: geometry.area, presence: presence, reducedMotion: reducedMotion)
+        case .lantern: return lanternDrawing(area: geometry.area, presence: presence, reducedMotion: reducedMotion)
         case .ring: return ringDrawing(area: geometry.area, presence: presence)
         case .tatewaku: return tatewakuDrawing(area: geometry.area, presence: presence)
         case .landscape: return landscapeDrawing(area: geometry.area, presence: presence)
@@ -466,6 +540,70 @@ public struct PatternRunner: Equatable, Sendable {
             ))
         }
         return VizDrawing(marks: marks)
+    }
+
+    private func areaBox(_ area: VizArea) -> VizBox {
+        VizBox(x: area.left, y: area.top, width: max(0, area.right - area.left), height: max(0, area.bottom - area.top))
+    }
+
+    /// RainPattern.tsx: per slot the falling dot in the accent and the
+    /// landed ring in the ink, clipped to the print area; under reduced
+    /// motion two still rings at the song's first two sites. Nothing
+    /// without a print area.
+    private func rainDrawing(area: VizArea?, presence: VisualizerPresence, reducedMotion: Bool) -> VizDrawing {
+        guard let area else { return VizDrawing() }
+        let look = rainLook(presence)
+        if reducedMotion {
+            return VizDrawing(clip: areaBox(area), marks: RainConstants.stillRadii.enumerated().map { i, r in
+                let point = rainPoint(seed: songSeed, index: i, area: area)
+                return VizMark(
+                    id: "rain-still-\(i)", shape: .circle(cx: point.x, cy: point.y, r: r),
+                    strokeWidth: look.stroke, opacity: look.opacity
+                )
+            })
+        }
+        let rings = rain.ripple.rings
+        let f = RippleConstants.fields
+        var marks: [VizMark] = []
+        for slot in 0..<RippleConstants.maxRings {
+            let at = slot * f
+            let born = at < rings.count ? rings[at] : -1
+            let x = at + 1 < rings.count ? rings[at + 1] : 0
+            let y = at + 2 < rings.count ? rings[at + 2] : 0
+            let shape = rainShape(age: born < 0 ? -1 : rain.ripple.clock - born)
+            marks.append(VizMark(
+                id: "rain-drop-\(slot)", shape: .disc(cx: x, cy: y - shape.lift, r: look.dropRadius),
+                strokeWidth: 0, opacity: look.opacity * shape.drop, color: .accent
+            ))
+            marks.append(VizMark(
+                id: "rain-ring-\(slot)", shape: .circle(cx: x, cy: y, r: shape.radius),
+                strokeWidth: look.stroke, opacity: look.opacity * shape.ring
+            ))
+        }
+        return VizDrawing(clip: areaBox(area), marks: marks)
+    }
+
+    /// LanternPattern.tsx: one light at 50% / 61% of the print area, its
+    /// radius and opacity from the same strength, clipped to the area;
+    /// under reduced motion the steady rest light. Nothing without a print
+    /// area.
+    private func lanternDrawing(area: VizArea?, presence: VisualizerPresence, reducedMotion: Bool) -> VizDrawing {
+        guard let area else { return VizDrawing() }
+        let light = reducedMotion
+            ? LanternConstants.restLight
+            : lanternLight(seed: songSeed, timeMs: lantern.clock, envelope: lantern.envelope)
+        let look = lanternLook(light: light, presence: presence)
+        return VizDrawing(clip: areaBox(area), marks: [
+            VizMark(
+                id: "lantern",
+                shape: .glow(
+                    cx: area.left + LanternConstants.centreX * (area.right - area.left),
+                    cy: area.top + LanternConstants.centreY * (area.bottom - area.top),
+                    r: look.radius, stops: LanternConstants.stops
+                ),
+                strokeWidth: 0, opacity: look.opacity
+            ),
+        ])
     }
 
     /// RingPattern.tsx: one set of segments; nothing without a print area.

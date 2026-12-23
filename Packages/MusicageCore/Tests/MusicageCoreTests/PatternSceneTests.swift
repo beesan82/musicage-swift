@@ -62,7 +62,7 @@ final class PatternSceneTests: XCTestCase {
     private func points(_ mark: VizMark) -> [VizPoint] {
         switch mark.shape {
         case .polyline(let p), .segments(let p): return p
-        case .circle, .rect: return []
+        case .circle, .rect, .disc, .glow: return []
         }
     }
 
@@ -178,7 +178,7 @@ final class PatternSceneTests: XCTestCase {
     }
 
     func testABackPatternWithoutAPrintAreaDrawsNothing() {
-        for key in [VisualizerKey.landscape, .ring, .tatewaku] {
+        for key in [VisualizerKey.landscape, .ring, .tatewaku, .rain, .lantern] {
             XCTAssertEqual(draw(key, withArea: false), VizDrawing(), key.rawValue)
             XCTAssertEqual(draw(key, presence: .plate, withArea: false), VizDrawing(), key.rawValue)
             XCTAssertEqual(draw(key, reducedMotion: true, withArea: false), VizDrawing(), key.rawValue)

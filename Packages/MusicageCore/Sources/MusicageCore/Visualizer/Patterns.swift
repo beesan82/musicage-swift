@@ -45,6 +45,10 @@ public enum VisualizerKey: String, CaseIterable, Sendable {
     case barsBold = "bars-bold"
     case wave
     case ripple
+    /// 雨 and 灯り (BRIEF23), in VISUALIZER_KEYS' order. Expo's later keys
+    /// (squeeze, moire, suminagashi, shadow) are not ported.
+    case rain
+    case lantern
     case stipple
     case tatewaku
     case ring
@@ -54,7 +58,7 @@ public enum VisualizerKey: String, CaseIterable, Sendable {
     public var place: VisualizerPlace {
         switch self {
         case .bars, .barsBold, .wave: return .foot
-        case .ripple, .stipple, .tatewaku, .ring, .landscape: return .back
+        case .ripple, .rain, .lantern, .stipple, .tatewaku, .ring, .landscape: return .back
         }
     }
 

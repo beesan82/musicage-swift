@@ -24,7 +24,12 @@ public enum PatternRules {
     /// 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
     /// 3: `tatewaku` in place of `curtain` in the table (build 15b step 2,
     /// Expo 35e31dd), 2026-12-05.
-    public static let version = 3
+    /// 4 (BRIEF23, this port's own count from here): the slow, quiet row
+    /// split by balance as in Expo's rules 5 and 6 — `lantern` joins it for
+    /// bass-led songs, `rain` for the rest; no other row changed. Expo's
+    /// own 4 (the bias fix) and 7 (squeeze, moire, suminagashi, shadow) are
+    /// not ported, so the numbers no longer line up with Expo's.
+    public static let version = 4
 
     /// OBSERVE_AUDIBLE_MS: sound the stage hears before it chooses, ms.
     public static let observeAudibleMs: Double = 8000
@@ -236,9 +241,15 @@ public enum PatternTable {
         ),
         PatternRule(matches: { c in c.balance == .high }, candidates: [.stipple, .ring]),
         PatternRule(matches: { c in c.stability == .loose }, candidates: [.wave, .tatewaku]),
+        // The slow, quiet row, split by balance (Expo's rules 5 and 6): the
+        // same conditions, candidates and order as PATTERN_TABLE's two rows.
+        PatternRule(
+            matches: { c in c.tempo == .slow && c.energy == .low && c.balance == .low },
+            candidates: [.tatewaku, .wave, .lantern]
+        ),
         PatternRule(
             matches: { c in c.tempo == .slow && c.energy == .low },
-            candidates: [.tatewaku, .wave]
+            candidates: [.tatewaku, .wave, .rain]
         ),
         PatternRule(matches: { _ in true }, candidates: [.ring, .barsBold, .bars]),
     ]

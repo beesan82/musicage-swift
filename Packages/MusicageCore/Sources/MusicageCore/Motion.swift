@@ -69,12 +69,15 @@ public enum ExitKind: String, CaseIterable, Sendable {
 /// How the line leaves (design spec §9.2, build 15c). `auto`: the exit
 /// follows from the entrance. `proofDelete`: struck out glyph by glyph like
 /// a proof correction. `condense`: folded into one vertical rule.
+/// `toDot`: each glyph shrinks into an ink point at the centre of its cell
+/// (the stage draws the points, LineParts.toDotOpacity).
 public enum LineExit: String, CaseIterable, Sendable {
     case auto
     case proofDelete = "proof-delete"
     case condense
     case underSink = "under-sink"
     case keyLast = "key-last"
+    case toDot = "to-dot"
 }
 
 public enum Hold: String, CaseIterable, Sendable {
@@ -140,6 +143,10 @@ public struct MotionInput: Sendable {
     public var centerDx: Double
     public var leadingGlyph: Bool
     public var notanAtExitMs: Double?
+    /// From the glyph's origin to the centre of its cell, px (`to-dot`: the
+    /// glyph is carried there as it shrinks). 0 otherwise.
+    public var dotDx: Double
+    public var dotDy: Double
 
     public init(
         entrance: Entrance = .cut,
@@ -170,7 +177,9 @@ public struct MotionInput: Sendable {
         emY: Double = 0,
         centerDx: Double = 0,
         leadingGlyph: Bool = false,
-        notanAtExitMs: Double? = nil
+        notanAtExitMs: Double? = nil,
+        dotDx: Double = 0,
+        dotDy: Double = 0
     ) {
         self.entrance = entrance
         self.hold = hold
@@ -201,6 +210,8 @@ public struct MotionInput: Sendable {
         self.centerDx = centerDx
         self.leadingGlyph = leadingGlyph
         self.notanAtExitMs = notanAtExitMs
+        self.dotDx = dotDx
+        self.dotDy = dotDy
     }
 }
 
@@ -370,11 +381,19 @@ public enum Motion {
 
     /// The display-time check from Expo's fitGuard: give up a named exit
     /// first, then use a whole-line fade or cut if the motion still runs long.
+    ///
+    /// `charCount` is the trimmed line's code points, internal spaces
+    /// included (fitGuard's `ctx.chars.length`): a `to-dot` line longer than
+    /// TO_DOT_MAX_LENGTH leaves by `auto`. Without it that check is skipped.
     public static func fittedDirection(
-        _ direction: LineDirection, glyphCount: Int, periodMs: Double, displayMs: Double?
+        _ direction: LineDirection, glyphCount: Int, periodMs: Double, displayMs: Double?,
+        charCount: Int? = nil
     ) -> LineDirection {
         var fitted = direction
         if fitted.exit == .proofDelete && periodMs > 0 && periodMs < 400 && glyphCount > 10 {
+            fitted.exit = .auto
+        }
+        if fitted.exit == .toDot, let charCount, charCount > toDotMaxLength {
             fitted.exit = .auto
         }
         if fitted.entrance == .underLift && fitted.ornament != .none { fitted.entrance = .fade }
@@ -434,6 +453,14 @@ public enum Motion {
         if exit == .underSink { return GlyphTransform(opacity: p < 1 ? 1 : 0) }
         if exit == .keyLast {
             return GlyphTransform(opacity: 1 - clamp01(2 * p - (input.emphasized ? 1 : 0)))
+        }
+        if exit == .toDot {
+            // Gone by the last quarter, where only the ink point is left.
+            let shrink = clamp01(p / 0.75)
+            return GlyphTransform(
+                dx: input.dotDx * shrink, dy: input.dotDy * shrink,
+                scale: 1 - shrink, opacity: 1 - shrink
+            )
         }
         switch exitForEntrance(input.entrance) {
         case .fall:

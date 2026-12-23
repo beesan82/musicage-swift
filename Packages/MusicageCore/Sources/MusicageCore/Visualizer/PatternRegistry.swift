@@ -22,6 +22,8 @@ public enum PatternRegistry {
         .barsBold: PatternRenderer(budget: meterBudget(.barsBold), plateBudget: meterBudget(.barsBold, .plate)),
         .wave: PatternRenderer(budget: waveBudget(), plateBudget: waveBudget(430, .plate)),
         .ripple: PatternRenderer(budget: rippleBudget(), plateBudget: rippleBudget(.plate)),
+        .rain: PatternRenderer(budget: rainBudget(), plateBudget: rainBudget(.plate)),
+        .lantern: PatternRenderer(budget: lanternBudget(), plateBudget: lanternBudget(.plate)),
         .tatewaku: PatternRenderer(budget: tatewakuBudget(), plateBudget: tatewakuBudget(430, 932, .plate)),
         .ring: PatternRenderer(budget: ringBudget(), plateBudget: ringBudget(430, 932, .plate)),
         .landscape: PatternRenderer(budget: landscapeBudget(), plateBudget: landscapeBudget(430, 932, .plate)),

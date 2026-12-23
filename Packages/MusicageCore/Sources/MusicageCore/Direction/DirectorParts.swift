@@ -4,7 +4,7 @@ private let calmEntrances: [Entrance] = [.cut, .fade, .rise, .print, .trace, .sl
 private let kimeEntrances: [Entrance] = [.drop, .gather, .kakejiku, .unroll, .print]
 private let sectionHolds: [Hold] = [.still, .pulse, .drift, .breathe, .furin, .notan]
 private let placementPool: [Placement] = [.topRight, .bottomLeft, .center, .topLeft, .bottomRight]
-private let exitPool: [LineExit] = [.auto, .proofDelete, .condense, .underSink, .keyLast]
+private let exitPool: [LineExit] = [.auto, .proofDelete, .condense, .underSink, .keyLast, .toDot]
 private let sectionOrnaments: [Ornament] = [.rule, .grid, .numeral, .colophon, .seigaiha]
 private let minchoLike: Set<FontKey> = [.mincho, .minchoOld, .brush]
 private let songEntrancesMax = 6
@@ -131,6 +131,8 @@ private struct DirectorLine {
         case .keyLast:
             return keyLastFits(traits.shape.chars, emphasis: type.emphasis)
                 ? 0.5 * (traits.kime ? 2.25 : 1) * (traits.shape.returning ? 1.2 : 1) : 0
+        case .toDot:
+            return traits.length <= toDotMaxLength && !traits.kime ? 1.15 : 0
         case .condense:
             return 0.3 * (vertical ? 1.6 : 1) * (traits.sectionTail ? 2 : 1)
         }

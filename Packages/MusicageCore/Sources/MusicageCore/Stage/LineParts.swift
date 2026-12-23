@@ -362,6 +362,27 @@ public enum LineParts {
         }
     }
 
+    // MARK: to-dot
+
+    /// The ink points are round, this wide, px (ExitDots: Skia round points, strokeWidth 2).
+    public static let toDotWidth: Double = 2
+
+    /// Ink takes over as the shrinking letter reaches its dot, then fades away.
+    public static func toDotOpacity(elapsedMs: Double, durationMs: Double) -> Double {
+        if durationMs <= 0 { return 0 }
+        let p = elapsedMs / durationMs
+        return 0.6 * (p < 0.75 ? clamp01((p - 0.65) / 0.1) : clamp01((1 - p) * 4))
+    }
+
+    /// Where each glyph of a `to-dot` line ends: the centre of its cell, in
+    /// the order of the placed glyphs (LyricStage.tsx `dotCenters`).
+    public static func toDotCenters(_ glyphs: [PlacedGlyph], vertical: Bool, measure: GlyphMeasure) -> [StagePoint] {
+        glyphs.map { glyph in
+            let cell = glyphCell(glyph, vertical: vertical, measure: measure)
+            return StagePoint(x: cell.x + cell.width / 2, y: cell.y + cell.height / 2)
+        }
+    }
+
     // MARK: condense
 
     public static let condenseFoldShare: Double = 0.6

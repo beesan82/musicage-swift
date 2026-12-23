@@ -41,12 +41,15 @@ final class DisciplinePresenceTests: XCTestCase {
         }
     }
 
-    func testOnlyBarsBoldAndRippleFlash() {
+    // BRIEF23: `rain`'s falling dots are a beat flash too (Expo: "only
+    // `bars-bold`, `rain`, `ripple` and `stipple` have a separate beat
+    // flash"); the lantern has none.
+    func testOnlyBarsBoldRainAndRippleFlash() {
         let flashing = PatternRegistry.renderers
             .filter { $0.value.budget.flashArea > 0 || $0.value.budget.flashInk > 0 }
             .map { $0.key.rawValue }
             .sorted()
-        XCTAssertEqual(flashing, ["bars-bold", "ripple"])
+        XCTAssertEqual(flashing, ["bars-bold", "rain", "ripple"])
         for (key, renderer) in PatternRegistry.renderers {
             // The nameplate lights the same elements only (§9.6).
             XCTAssertEqual(renderer.plateBudget.flashArea > 0, renderer.budget.flashArea > 0, key.rawValue)
