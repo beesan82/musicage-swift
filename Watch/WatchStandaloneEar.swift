@@ -122,7 +122,12 @@ final class WatchStandaloneEar {
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     /// The song being followed: track, timed lines, and the anchor rules.
     private let follow = LyricFollowSession()
-    private var lyricTypes: [WatchLyricType] = []
+    /// How each timed line is set on the face (BRIEF24), by line index;
+    /// nil for a line without text. Empty until timed lyrics land.
+    private var linePlans: [WatchLinePlan?] = []
+    /// The last line set, for the stage it was set on: a line is composed
+    /// once, not once per frame.
+    @ObservationIgnored private var composed: (index: Int, aspect: Double, composition: WatchComposition)?
     private(set) var lyricEntranceFrames: [Double] = []
     private(set) var lyricEntranceAnchor: LyricAnchor?
 
@@ -332,10 +337,24 @@ final class WatchStandaloneEar {
         face(nowMs: MonotonicClock.nowMs())
     }
 
-    func lyricTypography(at positionMs: Double) -> (type: WatchLyricType, elapsedMs: Double)? {
+    /// Whether the held song has timed lyrics (the face is then the stage).
+    var hasTimedLyrics: Bool { !linePlans.isEmpty }
+
+    /// The line in the current slot at `positionMs`, set on a stage
+    /// `aspect` (height / width) tall, and how far into the line the song is.
+    func lyricStage(
+        at positionMs: Double, aspect: Double
+    ) -> (plan: WatchLinePlan, composition: WatchComposition, elapsedMs: Double)? {
         guard let index = sungLyricIndex(lines: follow.lines, positionMs: positionMs),
-              lyricTypes.indices.contains(index) else { return nil }
-        return (lyricTypes[index], positionMs - follow.lines[index].startMs)
+              linePlans.indices.contains(index), let plan = linePlans[index] else { return nil }
+        let composition: WatchComposition
+        if let composed, composed.index == index, abs(composed.aspect - aspect) < 0.001 {
+            composition = composed.composition
+        } else {
+            composition = watchCompose(plan, aspect: aspect)
+            composed = (index, aspect, composition)
+        }
+        return (plan, composition, positionMs - follow.lines[index].startMs)
     }
 
     /// The whole text of a held song whose lyrics carry no timing, else
@@ -465,7 +484,8 @@ final class WatchStandaloneEar {
         case .anchored, .trackChanged:
             // A new song: its nameplate now, its lyrics when they land.
             track = heard.track
-            lyricTypes = []
+            linePlans = []
+            composed = nil
             lyricEntranceFrames = []
             lyricEntranceAnchor = nil
             diagnostic = nil
@@ -561,10 +581,11 @@ final class WatchStandaloneEar {
         case .timestamped(_, let syncedLines, _):
             // The anchor stays the follower's; only the lines are taken.
             follow.setLines(syncedLines, forTrackId: track.trackId)
-            lyricTypes = watchLyricTypes(lines: syncedLines, seed: "\(track.artist)/\(track.title)")
-            let frames = zip(syncedLines, lyricTypes).flatMap { line, type -> [Double] in
-                guard !line.text.isEmpty else { return [] }
-                let duration = type.entrance.durationMs
+            linePlans = watchLinePlans(lines: syncedLines, seed: "\(track.artist)/\(track.title)")
+            composed = nil
+            let frames = zip(syncedLines, linePlans).flatMap { line, plan -> [Double] in
+                guard let plan else { return [] }
+                let duration = plan.timing.entranceMs
                 let frames = Int(ceil(duration / (1_000.0 / 30)))
                 guard frames > 0 else { return [line.startMs] }
                 return (0...frames).map { frame in
