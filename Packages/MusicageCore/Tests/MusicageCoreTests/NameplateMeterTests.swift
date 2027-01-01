@@ -252,8 +252,13 @@ final class NameplateMeterTests: XCTestCase {
         // Loud, the rules reach past the standard row's 36 px.
         XCTAssertGreaterThan(tallest, MeterConstants.maxHeight)
 
-        // A `stipple` song stands in as `bars-bold` there, at the same look.
-        let standIn = planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: PatternRegistry.isDrawable)
+        // A `stipple` song stands in as `bars-bold` there, at the same look,
+        // on a registry without `stipple` (rewritten for BRIEF25: the real
+        // one draws it now).
+        let standIn = planStageVisualizer(
+            stage: .nameplate, songPattern: .stipple,
+            drawable: { $0 != .stipple && PatternRegistry.isDrawable($0) }
+        )
         XCTAssertEqual(standIn.key, .barsBold)
         let bold = runner.drawing(standIn.key, geometry: geometry, presence: standIn.presence, reducedMotion: false)
         let peak = try XCTUnwrap(bold.mark("peak-0"))

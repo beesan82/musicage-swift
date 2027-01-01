@@ -62,6 +62,7 @@ final class PatternSceneTests: XCTestCase {
     private func points(_ mark: VizMark) -> [VizPoint] {
         switch mark.shape {
         case .polyline(let p), .segments(let p): return p
+        case .dots(let p, _): return p
         case .circle, .rect, .disc, .glow: return []
         }
     }
@@ -528,10 +529,16 @@ final class PatternSceneTests: XCTestCase {
         XCTAssertFalse(still.meter.peaksSettled)
     }
 
-    func testAPatternWithoutARendererIsDrawnAsBars() {
-        XCTAssertFalse(PatternRegistry.isDrawable(.stipple))
-        XCTAssertEqual(draw(.stipple), draw(.bars))
-        XCTAssertEqual(draw(.stipple, presence: .plate), draw(.bars, presence: .plate))
+    // Rewritten for BRIEF25 (Expo c6539cd): `stipple` was the one key drawn
+    // as `bars`; it has its own renderer now, so no key is (StippleTests has
+    // what it draws).
+    func testEveryPatternIsDrawnByItsOwnRenderer() {
+        for key in VisualizerKey.allCases {
+            XCTAssertEqual(PatternRegistry.rendererKey(key), key)
+        }
+        XCTAssertNotEqual(draw(.stipple), draw(.bars))
+        XCTAssertNotEqual(draw(.stipple, presence: .plate), draw(.bars, presence: .plate))
+        XCTAssertEqual(draw(.stipple).marks.first?.id, "stipple-row-0")
     }
 
     // MARK: - The running state for one song (patternState.ts)

@@ -62,7 +62,8 @@ public enum PatternSourceState: Equatable, Sendable {
     case chosen
     /// Recalled from the pattern book.
     case recalled
-    /// OBSERVE_LIMIT_MS passed without enough sound: `bars` for the song.
+    /// OBSERVE_LIMIT_MS passed without enough sound: the song shows
+    /// fallbackPattern's key (the last row), not remembered.
     case gaveUp
 
     public var label: String {
@@ -76,7 +77,7 @@ public enum PatternSourceState: Equatable, Sendable {
             )
         case .chosen: return "観測で決定"
         case .recalled: return "記憶から"
-        case .gaveUp: return "観測打ち切り（bars のまま）"
+        case .gaveUp: return "観測できず（最終行から・覚えない）"
         }
     }
 }
@@ -100,7 +101,8 @@ public struct StageDiagnosticReadout: Equatable, Sendable {
     public var frameAgeMs: Double?
     /// The stage kind (StageSourceKind, as a word).
     public var stage: String
-    /// The pattern asked for and the one drawn (they differ for `stipple`).
+    /// The pattern asked for and the one drawn (they differ only for a
+    /// pattern without a renderer).
     public var requested: VisualizerKey
     public var drawn: VisualizerKey
     public var source: PatternSourceState

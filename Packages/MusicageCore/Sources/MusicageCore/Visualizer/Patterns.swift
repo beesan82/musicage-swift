@@ -19,7 +19,7 @@ import Foundation
 //   in the empty print area. A room quiet for 4 s still gives way to the
 //   clock and its `bars`.
 // Until a song's pattern is chosen (SelectPattern.swift) it is `bars`. A
-// pattern without a renderer yet is drawn as `bars` (PatternRegistry.swift).
+// pattern without a renderer is drawn as `bars` (PatternRegistry.swift).
 //
 // The nameplate (design spec §9.6, 2026-12-05; Expo b537212) differs in two
 // ways: its pattern is drawn at the `plate` presence (Discipline.swift:
@@ -85,10 +85,12 @@ public enum VisualizerPatterns {
     /// pattern, ms.
     public static let crossfadeMs: Double = 1200
     /// NAMEPLATE_STAND_IN: on the nameplate, what is drawn for a pattern
-    /// that has no renderer yet: the drawn pattern nearest to it. `stipple`
-    /// → `bars-bold` is the only one left since build 15b step 2 drew `ring`
-    /// and `tatewaku` themselves. An entry is used only while its key has no
-    /// renderer and its stand-in has one.
+    /// that has no renderer: the drawn pattern nearest to it. `stipple` →
+    /// `bars-bold` is the only entry left since build 15b step 2 drew `ring`
+    /// and `tatewaku` themselves. `stipple` has its own renderer since
+    /// BRIEF25 (Expo c6539cd), so the entry is a provision for a registry
+    /// without it (and keeps the mechanism under test), as in Expo. An entry
+    /// is used only while its key has no renderer and its stand-in has one.
     public static let nameplateStandIn: [VisualizerKey: VisualizerKey] = [.stipple: .barsBold]
 }
 

@@ -153,7 +153,10 @@ final class SelectPatternTests: XCTestCase {
         XCTAssertEqual(rows, Set(PatternTable.rows.indices))
     }
 
-    func testEveryPatternChosenForSomeSummaryAndSeed() {
+    // Rewritten for BRIEF25 (Expo c6539cd): `bars` is the stand-in before
+    // the choice and no song's choice, so every key but `bars` is reached
+    // and `bars` never is.
+    func testEveryPatternButBarsChosenForSomeSummaryAndSeed() {
         var chosen = Set<VisualizerKey>()
         let seeds = (0..<24).map { "架空の人/架空の歌\($0)" }
         for s in grid {
@@ -161,7 +164,12 @@ final class SelectPatternTests: XCTestCase {
                 chosen.insert(choosePattern(summary: s, seed: seed))
             }
         }
-        XCTAssertEqual(chosen, Set(VisualizerKey.allCases))
+        XCTAssertEqual(chosen, Set(VisualizerKey.allCases.filter { $0 != .bars }))
+        XCTAssertFalse(chosen.contains(.bars))
+        for row in PatternTable.rows {
+            XCTAssertFalse(row.candidates.contains(.bars))
+            XCTAssertFalse(row.candidates.isEmpty)
+        }
     }
 
     func testEveryClassValueReached() {
@@ -184,7 +192,118 @@ final class SelectPatternTests: XCTestCase {
         // Rewritten for build 15b step 2 (Expo 35e31dd): `tatewaku` in
         // `curtain`'s place (rules version 3).
         XCTAssertEqual(patternCandidates(quantize(loose)), [.wave, .tatewaku])
-        XCTAssertEqual(patternCandidates(quantize(plain)), [.ring, .barsBold, .bars])
+        // Rewritten for BRIEF25 (Expo c6539cd, rules version 5 here): the
+        // last row has four patterns that look unlike each other, no `bars`.
+        XCTAssertEqual(patternCandidates(quantize(plain)), [.ring, .ripple, .wave, .barsBold])
+        XCTAssertEqual(PatternTable.fallbackCandidates, [.ring, .ripple, .wave, .barsBold])
+        XCTAssertEqual(PatternTable.rows.count, 8)
+    }
+
+    // MARK: the bias fix (BRIEF25, Expo c6539cd)
+
+    /// Before: fast, steady and loud were all needed for `landscape`, so a
+    /// fast, steady song at a living-room level fell to the last row (a
+    /// third of them to `bars`). Now it is the `landscape` row.
+    func testFastSteadySongAtAnOrdinaryLevelReachesTheLandscapeRow() {
+        let ordinary = makeSummary(bpm: 140, bpmSpread: 0.01, confidence: 0.8)
+        XCTAssertEqual(quantize(ordinary), AcousticClass(tempo: .fast, energy: .mid, balance: .even, stability: .steady))
+        XCTAssertEqual(patternCandidates(quantize(ordinary)), [.landscape, .ring])
+        // Quiet too: loudness is not needed to reach the row.
+        let quiet = makeSummary(bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-62))
+        XCTAssertEqual(quantize(quiet).energy, .low)
+        XCTAssertEqual(patternCandidates(quantize(quiet)), [.landscape, .ring])
+        // Loud narrows it to `landscape` alone, as before.
+        XCTAssertEqual(patternCandidates(quantize(fastLoudSteady)), [.landscape])
+        let seeds = (0..<24).map { "架空の人/架空の歌\($0)" }
+        for seed in seeds {
+            XCTAssertEqual(
+                choosePattern(summary: ordinary, seed: seed),
+                fnv1a(seed) % 2 == 0 ? .landscape : .ring
+            )
+        }
+    }
+
+    /// The row's edges: the tempo at TEMPO_FAST_BPM and the beat steady
+    /// (confidence at STEADY_CONFIDENCE, spread at STEADY_SPREAD).
+    func testTheLandscapeRowsEdges() {
+        let last: [VisualizerKey] = [.ring, .ripple, .wave, .barsBold]
+        XCTAssertEqual(patternCandidates(quantize(makeSummary(bpm: 130, bpmSpread: 0.03, confidence: 0.55))), [.landscape, .ring])
+        XCTAssertEqual(patternCandidates(quantize(makeSummary(bpm: 129.9, bpmSpread: 0.01, confidence: 0.8))), last)
+        XCTAssertEqual(patternCandidates(quantize(makeSummary(bpm: 140, bpmSpread: 0.01, confidence: 0.54))), last)
+        XCTAssertEqual(patternCandidates(quantize(makeSummary(bpm: 140, bpmSpread: 0.031, confidence: 0.8))), last)
+        // Energy at ENERGY_HIGH_DB's edge picks between the two rows.
+        XCTAssertEqual(
+            patternCandidates(quantize(makeSummary(bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-46.5)))),
+            [.landscape, .ring]
+        )
+        XCTAssertEqual(
+            patternCandidates(quantize(makeSummary(bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-45.5)))),
+            [.landscape]
+        )
+    }
+
+    /// The row stands above the balance rows: a fast, steady song that is
+    /// bass-led or bright used to get `ripple` / `bars-bold` or `stipple` /
+    /// `ring`; now it gets the `landscape` row. At a mid tempo nothing
+    /// changed.
+    func testFastSteadyComesBeforeTheBalanceRows() {
+        let bassLed = makeSummary(
+            bpm: 140, bpmSpread: 0.01, confidence: 0.8, low: ear(-49), mid: ear(-55), high: ear(-66)
+        )
+        XCTAssertEqual(quantize(bassLed).balance, .low)
+        XCTAssertEqual(patternCandidates(quantize(bassLed)), [.landscape, .ring])
+        let brightFast = makeSummary(
+            bpm: 140, bpmSpread: 0.01, confidence: 0.8, low: ear(-57), mid: ear(-55), high: ear(-59)
+        )
+        XCTAssertEqual(quantize(brightFast).balance, .high)
+        XCTAssertEqual(patternCandidates(quantize(brightFast)), [.landscape, .ring])
+        XCTAssertEqual(patternCandidates(quantize(lowSteady)), [.ripple, .barsBold])
+        var brightMid = brightFast
+        brightMid.bpm = 110
+        XCTAssertEqual(patternCandidates(quantize(brightMid)), [.stipple, .ring])
+        // Fast but not steady, the balance rows still decide.
+        var bassFair = bassLed
+        bassFair.confidence = 0.45
+        bassFair.bpmSpread = 0.05
+        XCTAssertEqual(patternCandidates(quantize(bassFair)), [.ring, .ripple, .wave, .barsBold])
+        var brightFair = brightFast
+        brightFair.confidence = 0.45
+        brightFair.bpmSpread = 0.05
+        XCTAssertEqual(patternCandidates(quantize(brightFair)), [.stipple, .ring])
+    }
+
+    /// Before: a third of the songs in the last row (the largest) got the
+    /// stand-in `bars`. Now the seed picks among four, none of them `bars`.
+    func testTheLastRowNeverGivesBars() {
+        let seeds = (0..<40).map { "架空の人/歌\($0)" }
+        let picks = seeds.map { choosePattern(summary: plain, seed: $0) }
+        XCTAssertFalse(picks.contains(.bars))
+        XCTAssertTrue(Set(picks).isSubset(of: [.ring, .ripple, .wave, .barsBold]))
+        for (seed, pick) in zip(seeds, picks) {
+            XCTAssertEqual(pick, PatternTable.fallbackCandidates[Int(fnv1a(seed) % 4)])
+        }
+    }
+
+    /// The rain and lantern rows (BRIEF23) are as they were.
+    func testTheBiasFixLeavesTheSlowQuietRowsAlone() {
+        let warm = makeSummary(
+            bpm: 80, bpmSpread: 0.05, confidence: 0.45, energy: ear(-62),
+            low: ear(-49), mid: ear(-55), high: ear(-66)
+        )
+        XCTAssertEqual(patternCandidates(quantize(warm)), [.tatewaku, .wave, .lantern])
+        XCTAssertEqual(patternCandidates(quantize(slowQuiet)), [.tatewaku, .wave, .rain])
+    }
+
+    func testFallbackPatternIsTheSeedsPickFromTheLastRow() {
+        for seed in ["架空の人/架空の歌", "架空の組/夜の別歌", "a/b", "x/y", ""] {
+            let key = fallbackPattern(seed: seed)
+            XCTAssertEqual(key, PatternTable.fallbackCandidates[Int(fnv1a(seed) % 4)])
+            XCTAssertEqual(fallbackPattern(seed: seed), key)
+            XCTAssertNotEqual(key, .bars)
+        }
+        let picks = Set((0..<40).map { fallbackPattern(seed: "架空の人/歌\($0)") })
+        XCTAssertGreaterThan(picks.count, 1)
+        XCTAssertTrue(picks.isSubset(of: Set(PatternTable.fallbackCandidates)))
     }
 
     func testSlowQuietSteadyGetsTatewakuRow() {
@@ -247,7 +366,9 @@ final class SelectPatternTests: XCTestCase {
         XCTAssertEqual(rowsWith("curtain"), 0)
         // Three since BRIEF23 split the slow, quiet row in two.
         XCTAssertEqual(rowsWith("tatewaku"), 3)
-        XCTAssertEqual(rowsWith("ring"), 2)
+        // Three since BRIEF25: the fast, steady row, the bright row, the last.
+        XCTAssertEqual(rowsWith("ring"), 3)
+        XCTAssertEqual(rowsWith("bars"), 0)
     }
 
     // MARK: choosePattern
@@ -372,7 +493,33 @@ final class SelectPatternTests: XCTestCase {
         for i in 1...frames(PatternRules.observeLimitMs) + 5 {
             verdict = observer.push(makeSample(Double(i) * frameMs, silence: i % 3 != 0))
         }
-        XCTAssertEqual(verdict, .gaveUp)
+        // Rewritten for BRIEF25 (Expo c6539cd): the verdict carries the
+        // seed's pick from the last row instead of leaving the song on `bars`.
+        XCTAssertEqual(verdict, .gaveUp(fallbackPattern(seed: "a/b")))
+        XCTAssertNotEqual(verdict, .gaveUp(.bars))
+        // It stays, whatever is heard after.
+        XCTAssertEqual(
+            feed(observer, from: PatternRules.observeLimitMs + 1000, count: frames(9000)) { t in makeSample(t) },
+            verdict
+        )
+        // The same seed gives up to the same key; the key is the seed's alone.
+        let again = PatternObserver(seed: "a/b")
+        var second = again.push(makeSample(0, bpm: 80, confidence: 0.1))
+        for i in 1...frames(PatternRules.observeLimitMs) + 5 {
+            second = again.push(makeSample(Double(i) * frameMs, bpm: 80, confidence: 0.1, silence: i % 3 != 0))
+        }
+        XCTAssertEqual(second, verdict)
+    }
+
+    func testObserverInASilentRoomGivesUpToTheFallback() {
+        let observer = PatternObserver(seed: "架空の人/架空の歌")
+        var verdict = observer.push(makeSample(0, silence: true))
+        for i in 1..<frames(PatternRules.observeLimitMs) {
+            verdict = observer.push(makeSample(Double(i) * frameMs, silence: true))
+            XCTAssertEqual(verdict, .observing)
+        }
+        verdict = observer.push(makeSample(PatternRules.observeLimitMs, silence: true))
+        XCTAssertEqual(verdict, .gaveUp(fallbackPattern(seed: "架空の人/架空の歌")))
     }
 
     func testObserverHitchCountsAtMostFrameMax() {

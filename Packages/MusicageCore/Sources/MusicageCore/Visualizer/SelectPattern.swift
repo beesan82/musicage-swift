@@ -3,7 +3,8 @@ import Foundation
 // Port of src/visualizer/selectPattern.ts (Expo repo): choosing a song's
 // pattern. Once a song is confirmed, the stage watches it until it has heard
 // OBSERVE_AUDIBLE_MS of sound (at most OBSERVE_LIMIT_MS from the
-// confirmation; failing that the song keeps `bars`). What it heard is
+// confirmation; failing that the song gets fallbackPattern, the seed's pick
+// from the last row, which is not remembered). What it heard is
 // reduced to four coarse classes (tempo, energy, low / mid / high balance,
 // how steady the beat is), the classes are looked up in PATTERN_TABLE (first
 // matching row), and when the row has more than one candidate the song's
@@ -15,6 +16,12 @@ import Foundation
 // Levels are compared in dBFS (earLevelDb), not on the ear's square-root
 // scale: on that scale every audible song sits around 0.45–0.8 and the
 // bands' shares crowd toward a third each (revised 2026-11-23).
+//
+// `bars` is the stand-in while a song is observed and the last resort when a
+// pattern cannot be drawn; it is no song's choice (BRIEF25, Expo c6539cd:
+// the owner saw build 23 fall to `bars` song after song). Every key but
+// `bars` is a candidate of a row that some combination of classes reaches
+// first.
 
 public enum PatternRules {
     /// PATTERN_RULES_VERSION: the version of the rules below (thresholds,
@@ -26,15 +33,20 @@ public enum PatternRules {
     /// Expo 35e31dd), 2026-12-05.
     /// 4 (BRIEF23, this port's own count from here): the slow, quiet row
     /// split by balance as in Expo's rules 5 and 6 — `lantern` joins it for
-    /// bass-led songs, `rain` for the rest; no other row changed. Expo's
-    /// own 4 (the bias fix) and 7 (squeeze, moire, suminagashi, shadow) are
-    /// not ported, so the numbers no longer line up with Expo's.
-    public static let version = 4
+    /// bass-led songs, `rain` for the rest; no other row changed.
+    /// 5 (BRIEF25): Expo's own 4, the bias fix of c6539cd — fast and steady
+    /// is the `landscape` row whatever the loudness (loud narrows it to
+    /// `landscape` alone), the last row is `ring` / `ripple` / `wave` /
+    /// `bars-bold` without `bars`, and a song that could not be observed
+    /// gets fallbackPattern. Expo's 7 and 8 (squeeze, moire, suminagashi,
+    /// shadow and their wider rows) are not ported, so the numbers do not
+    /// line up with Expo's.
+    public static let version = 5
 
     /// OBSERVE_AUDIBLE_MS: sound the stage hears before it chooses, ms.
     public static let observeAudibleMs: Double = 8000
     /// OBSERVE_LIMIT_MS: the longest it waits from the confirmation, ms;
-    /// after that the song keeps `bars`.
+    /// after that the song gets fallbackPattern.
     public static let observeLimitMs: Double = 20_000
     /// OBSERVE_FRAME_MAX_MS: a gap between ear frames counts at most this
     /// long (a hitch is not sound heard).
@@ -47,7 +59,11 @@ public enum PatternRules {
     /// ENERGY_LOW_DB: mean energy (the beat engine's rms follower), in dBFS,
     /// below which the song is quiet.
     public static let energyLowDb: Double = -58
-    /// ENERGY_HIGH_DB: mean energy in dBFS at or above which the song is loud.
+    /// ENERGY_HIGH_DB: mean energy in dBFS at or above which the song is
+    /// loud. It sits near the top of the living-room range the ear expects
+    /// (about −60 … −44 dBFS), so few songs read as loud. Since rules
+    /// version 5 it only narrows the `landscape` row and is not needed to
+    /// reach it; the value is unchanged (no device distribution measured).
     public static let energyHighDb: Double = -46
     /// LOW_LEADS_DB: the low band over the mid band, dB, at or above which
     /// the low end leads.
@@ -228,12 +244,27 @@ public struct PatternRule: Sendable {
 }
 
 public enum PatternTable {
+    /// FALLBACK_CANDIDATES: the last row's candidates, and what a song that
+    /// could not be observed draws from (fallbackPattern). Two back patterns
+    /// and two foot patterns that look unlike each other; no `bars`, which
+    /// is the stand-in before the choice, not a choice.
+    public static let fallbackCandidates: [VisualizerKey] = [.ring, .ripple, .wave, .barsBold]
+
     /// PATTERN_TABLE: the first table, top to bottom; the first row that
-    /// matches gives the candidates.
+    /// matches gives the candidates. The last row matches everything, so
+    /// every summary has a row.
     public static let rows: [PatternRule] = [
+        // Fast and steady is the `landscape` row (BRIEF25, Expo's rules 4);
+        // loudness only narrows it. Loud and steady at once is rare through
+        // the room, so the row that asked for all three was all but never
+        // reached.
         PatternRule(
-            matches: { c in c.tempo == .fast && c.energy == .high && c.stability == .steady },
+            matches: { c in c.tempo == .fast && c.stability == .steady && c.energy == .high },
             candidates: [.landscape]
+        ),
+        PatternRule(
+            matches: { c in c.tempo == .fast && c.stability == .steady },
+            candidates: [.landscape, .ring]
         ),
         PatternRule(
             matches: { c in c.balance == .low && c.stability == .steady },
@@ -251,13 +282,13 @@ public enum PatternTable {
             matches: { c in c.tempo == .slow && c.energy == .low },
             candidates: [.tatewaku, .wave, .rain]
         ),
-        PatternRule(matches: { _ in true }, candidates: [.ring, .barsBold, .bars]),
+        PatternRule(matches: { _ in true }, candidates: fallbackCandidates),
     ]
 }
 
 public func patternCandidates(_ c: AcousticClass) -> [VisualizerKey] {
     // The last row matches everything, so a row always exists.
-    PatternTable.rows.first(where: { $0.matches(c) })?.candidates ?? [VisualizerPatterns.defaultPattern]
+    PatternTable.rows.first(where: { $0.matches(c) })?.candidates ?? PatternTable.fallbackCandidates
 }
 
 /// The song's pattern: its row's candidate picked by the seed
@@ -269,12 +300,22 @@ public func choosePattern(summary: AcousticSummary, seed: String) -> VisualizerK
     return candidates[index]
 }
 
+/// The pattern of a song the observer could not hear enough of within
+/// OBSERVE_LIMIT_MS: the seed's pick from the last row. What decided it is
+/// the room (quiet, or talk over the music), not the song, so the caller
+/// shows it and does not remember it: the song is observed again the next
+/// time it is confirmed. (fallbackPattern.)
+public func fallbackPattern(seed: String) -> VisualizerKey {
+    let candidates = PatternTable.fallbackCandidates
+    return candidates[Int(fnv1a(seed) % UInt32(candidates.count))]
+}
+
 public enum PatternVerdict: Equatable, Sendable {
     case observing
     case chosen(VisualizerKey)
-    /// OBSERVE_LIMIT_MS passed without enough sound: the song keeps `bars`,
-    /// nothing is remembered.
-    case gaveUp
+    /// OBSERVE_LIMIT_MS passed without enough sound: the key is
+    /// fallbackPattern's, shown for the song and not remembered.
+    case gaveUp(VisualizerKey)
 }
 
 /// The observation window of one confirmed song. Frame time is measured from
@@ -358,7 +399,7 @@ public final class PatternObserver {
         if heardMs >= PatternRules.observeAudibleMs {
             verdict = .chosen(choosePattern(summary: summary(), seed: seed))
         } else if elapsedMs >= PatternRules.observeLimitMs {
-            verdict = .gaveUp
+            verdict = .gaveUp(fallbackPattern(seed: seed))
         }
         return verdict
     }

@@ -13,11 +13,16 @@ public struct PatternReading: Equatable, Sendable {
     public var version: Int
     /// What the key was chosen from; nil when it was recalled from memory.
     public var summary: AcousticSummary?
+    /// The observer could not hear enough within the limit, so the key is
+    /// fallbackPattern's (SelectPattern.swift) and is not remembered
+    /// (BRIEF25, Expo c6539cd).
+    public var fallback: Bool
 
-    public init(key: VisualizerKey, version: Int, summary: AcousticSummary?) {
+    public init(key: VisualizerKey, version: Int, summary: AcousticSummary?, fallback: Bool = false) {
         self.key = key
         self.version = version
         self.summary = summary
+        self.fallback = fallback
     }
 }
 
@@ -74,6 +79,12 @@ private func fixedText(_ v: Double?, digits: Int) -> String {
 public func patternReadingLines(_ reading: PatternReading?) -> [String] {
     guard let reading else { return ["曲の確定後、音を 8 秒聴くと表示します"] }
     let stale = reading.version == PatternRules.version ? "" : "（現在 v\(PatternRules.version)）"
+    if reading.fallback {
+        return [
+            "\(reading.key.rawValue) · 規則 v\(reading.version)\(stale) · 観測できず",
+            "\(jsRound(PatternRules.observeLimitMs / 1000)) 秒で音が足りず、最終行の候補から選びました。このキーは覚えません",
+        ]
+    }
     let head = "\(reading.key.rawValue) · 規則 v\(reading.version)\(stale) · \(reading.summary == nil ? "記憶から" : "観測")"
     guard let s = reading.summary else {
         return [head, "記憶から出したキーなので、観測値はありません"]

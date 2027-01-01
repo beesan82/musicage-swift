@@ -39,6 +39,9 @@ public enum VizShape: Equatable, Sendable {
     /// A circle filled with a radial gradient from its centre to `r`, in
     /// the stops' own colours rather than the stage's ink (the lantern).
     case glow(cx: Double, cy: Double, r: Double, stops: [LanternStop])
+    /// Filled circles of one radius at each point (a row of `stipple`'s
+    /// dots; Skia Points `points` with a round cap).
+    case dots([VizPoint], r: Double)
 }
 
 /// One element of a pattern: its shape, stroke, opacity and colour.
@@ -116,12 +119,15 @@ public struct VizFrameInput: Sendable {
     /// The beat pulse (its own ~250 ms decay), for `bars-bold`'s flash.
     public var pulse: Double
     public var gain: Double
+    /// The beat's period, ms (0 = none): how fast `stipple`'s swell runs.
+    public var periodMs: Double
 
     public init(
         low: Double = 0, mid: Double = 0, high: Double = 0, energy: Double = 0,
         onsetAtMs: Double = 0, confidence: Double = 0, silence: Double = 1,
-        pulse: Double = 0, gain: Double = VizDiscipline.gain
+        pulse: Double = 0, gain: Double = VizDiscipline.gain, periodMs: Double = 0
     ) {
+        self.periodMs = periodMs
         self.low = low
         self.mid = mid
         self.high = high
@@ -198,6 +204,7 @@ public struct PatternRunner: Equatable, Sendable {
     public var rain = RainState()
     public var lantern = LanternState()
     public var ring = RingState()
+    public var stipple = StippleState()
     public var tatewaku = TatewakuState()
     public var landscape = LandscapeState()
     /// The song's seed (LyricStage.tsx `fnv1a(vizKey)`, the key being
@@ -234,9 +241,10 @@ public struct PatternRunner: Equatable, Sendable {
             case .rain: stepRain(input: input, geometry: geometry, dtMs: dtMs)
             case .lantern: stepLantern(input: input, geometry: geometry, dtMs: dtMs)
             case .ring: stepRing(input: input, dtMs: dtMs)
+            case .stipple: stepStipple(input: input, dtMs: dtMs)
             case .tatewaku: stepTatewaku(input: input, dtMs: dtMs)
             case .landscape: stepLandscape(input: input, dtMs: dtMs)
-            case .bars, .barsBold, .stipple: break
+            case .bars, .barsBold: break
             }
         }
     }
@@ -266,7 +274,16 @@ public struct PatternRunner: Equatable, Sendable {
         case .landscape:
             landscape.speed = 0
             landscape.boost = 0
-        case .ripple, .rain, .lantern, .stipple:
+        case .stipple:
+            // StipplePattern.tsx's reduced-motion effect: the smallest dots,
+            // no swell, no light.
+            stipple.low = 0
+            stipple.mid = 0
+            stipple.high = 0
+            stipple.progress = 1
+            stipple.strength = 0
+            stipple.flash = 0
+        case .ripple, .rain, .lantern:
             break
         }
     }
@@ -381,6 +398,18 @@ public struct PatternRunner: Equatable, Sendable {
         ring = f.state
     }
 
+    /// StipplePattern.tsx's frame: the onset is marked seen at once; the
+    /// rest is written only when something moved.
+    private mutating func stepStipple(input: VizFrameInput, dtMs: Double) {
+        let f = stippleFrame(stipple, StippleInput(
+            low: input.low, mid: input.mid, high: input.high, onsetAtMs: input.onsetAtMs,
+            confidence: input.confidence, periodMs: input.periodMs, silence: input.silence, gain: input.gain
+        ), dtMs: dtMs)
+        stipple.onsetSeenAtMs = f.state.onsetSeenAtMs
+        if f.settled { return }
+        stipple = f.state
+    }
+
     private mutating func stepTatewaku(input: VizFrameInput, dtMs: Double) {
         let f = tatewakuFrame(tatewaku, TatewakuInput(
             energy: input.energy, onsetAtMs: input.onsetAtMs, confidence: input.confidence,
@@ -418,8 +447,45 @@ public struct PatternRunner: Equatable, Sendable {
         case .ring: return ringDrawing(area: geometry.area, presence: presence)
         case .tatewaku: return tatewakuDrawing(area: geometry.area, presence: presence)
         case .landscape: return landscapeDrawing(area: geometry.area, presence: presence)
-        case .stipple: return meterDrawing(.bars, row: geometry.row, presence: presence)
+        case .stipple: return stippleDrawing(area: geometry.area, presence: presence, reducedMotion: reducedMotion)
         }
+    }
+
+    /// StipplePattern.tsx: STIPPLE_ROWS rows of dots, foot to top, each row
+    /// one mark whose dots share a radius (its band and the swell), and over
+    /// each row its twin in the accent, lit only while the beat's swell
+    /// passes it. Under reduced motion the still print of the smallest dots,
+    /// no twins. The dots' places are inset by the look's largest radius.
+    /// Nothing without a print area.
+    private func stippleDrawing(area: VizArea?, presence: VisualizerPresence, reducedMotion: Bool) -> VizDrawing {
+        guard let area else { return VizDrawing() }
+        let look = stippleLook(presence)
+        var marks: [VizMark] = []
+        marks.reserveCapacity(StippleConstants.rows * (reducedMotion ? 1 : 2))
+        for row in 0..<StippleConstants.rows {
+            let points = stippleRowPoints(row, area: area, inset: look.rMax)
+            if reducedMotion {
+                marks.append(VizMark(
+                    id: "stipple-row-\(row)", shape: .dots(points, r: look.rMin),
+                    strokeWidth: 0, opacity: look.opacity
+                ))
+                continue
+            }
+            let r = stippleRadius(
+                band: stippleBandAt(row, low: stipple.low, mid: stipple.mid, high: stipple.high),
+                swell: stippleSwellAt(row, progress: stipple.progress),
+                strength: stipple.strength, rMin: look.rMin, rMax: look.rMax
+            )
+            marks.append(VizMark(
+                id: "stipple-row-\(row)", shape: .dots(points, r: r), strokeWidth: 0, opacity: look.opacity
+            ))
+            marks.append(VizMark(
+                id: "stipple-flash-\(row)", shape: .dots(points, r: r), strokeWidth: 0,
+                opacity: look.opacity * stippleLit(row, progress: stipple.progress, flash: stipple.flash),
+                color: .accent
+            ))
+        }
+        return VizDrawing(marks: marks)
     }
 
     /// BandMeter.tsx: the rules, and for `bars-bold` the peak caps and the

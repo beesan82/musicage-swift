@@ -4,8 +4,9 @@ import Foundation
 // build 15b step 2): which patterns have a renderer, and each one's worst
 // case at the standard presence and on the nameplate, so the brightness
 // caps stay checked by the tests. The drawing itself is PatternScene.swift
-// (what to draw) and the app's StageRenderer (how). Only `stipple` has no
-// renderer yet: a pattern without one is drawn as `bars`
+// (what to draw) and the app's StageRenderer (how). Every key has a renderer
+// since BRIEF25 drew `stipple` (Expo c6539cd). The fallback stays for a key
+// that loses its entry: a pattern without a renderer is drawn as `bars`
 // (planStageVisualizer; on the nameplate as its stand-in).
 
 public struct PatternRenderer: Equatable, Sendable {
@@ -24,6 +25,7 @@ public enum PatternRegistry {
         .ripple: PatternRenderer(budget: rippleBudget(), plateBudget: rippleBudget(.plate)),
         .rain: PatternRenderer(budget: rainBudget(), plateBudget: rainBudget(.plate)),
         .lantern: PatternRenderer(budget: lanternBudget(), plateBudget: lanternBudget(.plate)),
+        .stipple: PatternRenderer(budget: stippleBudget(), plateBudget: stippleBudget(.plate)),
         .tatewaku: PatternRenderer(budget: tatewakuBudget(), plateBudget: tatewakuBudget(430, 932, .plate)),
         .ring: PatternRenderer(budget: ringBudget(), plateBudget: ringBudget(430, 932, .plate)),
         .landscape: PatternRenderer(budget: landscapeBudget(), plateBudget: landscapeBudget(430, 932, .plate)),

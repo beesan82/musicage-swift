@@ -106,9 +106,10 @@ final class StageModel {
     /// The latest raw ear frame, for the ear tab's meters.
     private(set) var frame: EarFrame?
     /// The visualizer pattern chosen for the current song (the pattern
-    /// selection's verdict, or the pattern book's memory of the track).
-    /// Nil until a song's pattern is known; the stage draws `bars`
-    /// meanwhile (selectPattern.ts / patternStore.ts).
+    /// selection's verdict, the pattern book's memory of the track, or the
+    /// fallback of a song that could not be observed). Nil until a song's
+    /// pattern is known; the stage draws `bars` meanwhile
+    /// (selectPattern.ts / patternStore.ts).
     private(set) var songPattern: VisualizerKey?
     /// The acoustic summary the current song's pattern was chosen from;
     /// nil when the pattern came from the book. For the settings sheet's
@@ -117,7 +118,9 @@ final class StageModel {
     /// The pattern reading for the settings sheet's development block.
     var patternReading: PatternReading? {
         songPattern.map {
-            PatternReading(key: $0, version: PatternRules.version, summary: patternSummary)
+            PatternReading(
+                key: $0, version: PatternRules.version, summary: patternSummary, fallback: patternGaveUp
+            )
         }
     }
 
@@ -133,7 +136,10 @@ final class StageModel {
     /// it on its own clock; `frame` above is observed by the ear's meters).
     @ObservationIgnored private(set) var latestFrame: EarFrame?
     /// The current song's observer ran out of time (OBSERVE_LIMIT_MS)
-    /// without enough sound: it keeps `bars`. For the overlay.
+    /// without enough sound: the song shows fallbackPattern's key, which is
+    /// not remembered (BRIEF25, Expo c6539cd). For the overlay and the
+    /// pattern reading. Set in the same turn as `songPattern`, whose change
+    /// is what the views observe.
     @ObservationIgnored private var patternGaveUp = false
 
     /// Where the current song's pattern stands, for the overlay.
@@ -141,8 +147,9 @@ final class StageModel {
         if let observer = patternObserver {
             return .observing(heardMs: observer.heardSoFarMs, elapsedMs: observer.elapsedSoFarMs)
         }
+        if patternGaveUp { return .gaveUp }
         if songPattern != nil { return patternSummary == nil ? .recalled : .chosen }
-        return patternGaveUp ? .gaveUp : .none
+        return .none
     }
 
     // MARK: Machinery
@@ -436,8 +443,13 @@ final class StageModel {
                 songPattern = key
                 patternSummary = observer.summary()
                 patternObserver = nil
-            case .gaveUp:
+            case .gaveUp(let key):
+                // Not enough sound in time: the last row's pick is shown
+                // for the song and not put in the book, so the song is
+                // observed again the next time it is confirmed.
                 patternGaveUp = true
+                patternSummary = nil
+                songPattern = key
                 patternObserver = nil
             case .observing:
                 break

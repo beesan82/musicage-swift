@@ -1350,8 +1350,8 @@ final class StageRenderer {
     /// this stage (Patterns.swift) — the clock draws `bars`; the plain
     /// sheet `bars-bold`; the nameplate, the synced stage and its
     /// interludes the song's pattern (`bars` until it is chosen), the
-    /// nameplate at the `plate` presence. Every pattern but `stipple` has a
-    /// renderer (PatternRegistry.swift).
+    /// nameplate at the `plate` presence. Every pattern has a renderer
+    /// (PatternRegistry.swift; `stipple` since BRIEF25).
     ///
     /// The patterns' state belongs to the song, not to the stage kind: one
     /// PatternRunner per song (keyed by the track), so the clock of a quiet
@@ -1418,7 +1418,8 @@ final class StageRenderer {
             low: model.envelopeLow, mid: model.envelopeMid, high: model.envelopeHigh,
             energy: beat.energy, onsetAtMs: model.lastOnsetAtMs, confidence: beat.confidence,
             silence: beat.silence ? 1 : 0,
-            pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs)
+            pulse: Motion.derivePulse(timeMs: now, lastOnsetAtMs: model.lastOnsetAtMs),
+            periodMs: beat.periodMs ?? 0
         )
         var keys = [vizKey]
         if let leaving = vizLeaving { keys.append(leaving.key) }
@@ -1515,6 +1516,14 @@ final class StageRenderer {
                 case .disc(let cx, let cy, let r):
                     guard r > 0 else { continue }
                     c.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: shading)
+                case .dots(let points, let r):
+                    // A row of `stipple`'s dots: one path, one fill.
+                    guard r > 0, !points.isEmpty else { continue }
+                    var path = Path()
+                    for p in points {
+                        path.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+                    }
+                    c.fill(path, with: shading)
                 case .glow(let cx, let cy, let r, let stops):
                     // The lantern keeps its own amber whatever the palette
                     // (LanternPattern.tsx RadialGradient).

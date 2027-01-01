@@ -50,13 +50,46 @@ final class StageDiagnosticsTests: XCTestCase {
     }
 
     func testOverrideWithoutRendererFallsBackLikeTheSong() {
-        // stipple has no renderer: bars on the synced stage, its stand-in on
-        // the nameplate, as for a song whose pattern is stipple.
-        let synced = planStageVisualizer(stage: .synced, songPattern: nil, drawable: PatternRegistry.isDrawable, override: .stipple)
+        // Rewritten for BRIEF25: the real registry draws stipple now, so the
+        // fallback is checked on a registry without it — bars on the synced
+        // stage, its stand-in on the nameplate, as for a song whose pattern
+        // is stipple.
+        let without: (VisualizerKey) -> Bool = { $0 != .stipple && PatternRegistry.isDrawable($0) }
+        let synced = planStageVisualizer(stage: .synced, songPattern: nil, drawable: without, override: .stipple)
         XCTAssertEqual(synced.requested, .stipple)
         XCTAssertEqual(synced.key, .bars)
-        let plate = planStageVisualizer(stage: .nameplate, songPattern: nil, drawable: PatternRegistry.isDrawable, override: .stipple)
+        let plate = planStageVisualizer(stage: .nameplate, songPattern: nil, drawable: without, override: .stipple)
         XCTAssertEqual(plate.key, .barsBold)
+        // With the real registry the override is drawn as itself.
+        for stage in VisualizerStage.allCases {
+            let plan = planStageVisualizer(
+                stage: stage, songPattern: nil, drawable: PatternRegistry.isDrawable, override: .stipple
+            )
+            XCTAssertEqual(plan.key, .stipple)
+        }
+    }
+
+    func testGaveUpLabelSaysTheKeyIsNotRemembered() {
+        XCTAssertEqual(PatternSourceState.gaveUp.label, "観測できず（最終行から・覚えない）")
+    }
+
+    /// BRIEF25: the settings sheet's reading of a song that could not be
+    /// observed (patternReading.ts `fallback`) — the key, and that neither
+    /// the song's character nor the book had a part in it.
+    func testPatternReadingOfAFallbackKey() {
+        let lines = patternReadingLines(PatternReading(
+            key: .ripple, version: PatternRules.version, summary: nil, fallback: true
+        ))
+        XCTAssertEqual(lines, [
+            "ripple · 規則 v\(PatternRules.version) · 観測できず",
+            "20 秒で音が足りず、最終行の候補から選びました。このキーは覚えません",
+        ])
+        // Without the flag the reading is as before.
+        XCTAssertFalse(PatternReading(key: .ring, version: PatternRules.version, summary: nil).fallback)
+        XCTAssertEqual(
+            patternReadingLines(PatternReading(key: .ring, version: PatternRules.version, summary: nil)).first,
+            "ring · 規則 v\(PatternRules.version) · 記憶から"
+        )
     }
 
     func testDiagnosticLevelPrintsDbfs() {

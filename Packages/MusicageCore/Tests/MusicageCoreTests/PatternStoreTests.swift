@@ -41,14 +41,18 @@ final class PatternStoreTests: XCTestCase {
     // (`tatewaku` in `curtain`'s place), so the version went 2 → 3.
     // BRIEF23: the slow, quiet row gained `rain` and `lantern`, so the
     // version went 3 → 4 (this port's own count; see PatternRules.version).
-    func testRulesVersionIs4() {
-        XCTAssertEqual(PatternRules.version, 4)
+    // BRIEF25: the bias fix (Expo c6539cd) changed the `landscape` rows and
+    // the last row, so the version went 4 → 5 and the literal versions in
+    // this file's fixtures went with it.
+    func testRulesVersionIs5() {
+        XCTAssertEqual(PatternRules.version, 5)
+        XCTAssertEqual(PatternStoreConstants.fileName, "musicage-patterns.json")
     }
 
     func testACurtainKeptFromTheOlderRulesIsDroppedOnReading() {
         XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"curtain\",\"b\":\"wave\"}}"), [:])
         XCTAssertEqual(
-            parsePatternEntries("{\"version\":4,\"patterns\":{\"a\":\"curtain\",\"b\":\"wave\",\"c\":\"tatewaku\"}}"),
+            parsePatternEntries("{\"version\":5,\"patterns\":{\"a\":\"curtain\",\"b\":\"wave\",\"c\":\"tatewaku\"}}"),
             ["b": .wave, "c": .tatewaku]
         )
     }
@@ -73,7 +77,10 @@ final class PatternStoreTests: XCTestCase {
         XCTAssertEqual(parsePatternEntries("{\"version\":\"2\",\"patterns\":{\"a\":\"wave\"}}"), [:])
         XCTAssertEqual(parsePatternEntries("{\"version\":2,\"patterns\":{\"a\":\"wave\"}}"), [:])
         XCTAssertEqual(parsePatternEntries("{\"version\":3,\"patterns\":{\"a\":\"wave\"}}"), [:])
-        XCTAssertEqual(parsePatternEntries("{\"version\":4,\"patterns\":{\"a\":\"wave\"}}"), ["a": .wave])
+        // A file kept under the rules before the bias fix (a `bars` among
+        // its choices) reads as no patterns: its songs are observed again.
+        XCTAssertEqual(parsePatternEntries("{\"version\":4,\"patterns\":{\"a\":\"wave\",\"b\":\"bars\"}}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":5,\"patterns\":{\"a\":\"wave\"}}"), ["a": .wave])
         // Explicit versions round-trip, and only under their own version.
         XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7), version: 7), ["a": .ring])
         XCTAssertEqual(parsePatternEntries(serializePatternEntries(["a": .ring], version: 7)), [:])
@@ -104,9 +111,9 @@ final class PatternStoreTests: XCTestCase {
     func testParseDropsMalformedContentAndUnknownKeys() {
         XCTAssertEqual(parsePatternEntries("{not json"), [:])
         XCTAssertEqual(parsePatternEntries("null"), [:])
-        XCTAssertEqual(parsePatternEntries("{\"version\":4,\"patterns\":[]}"), [:])
+        XCTAssertEqual(parsePatternEntries("{\"version\":5,\"patterns\":[]}"), [:])
         XCTAssertEqual(
-            parsePatternEntries("{\"version\":4,\"patterns\":{\"a\":\"wave\",\"b\":\"mandala\",\"c\":3,\"\":\"bars\"}}"),
+            parsePatternEntries("{\"version\":5,\"patterns\":{\"a\":\"wave\",\"b\":\"mandala\",\"c\":3,\"\":\"bars\"}}"),
             ["a": .wave]
         )
     }

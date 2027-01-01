@@ -131,15 +131,16 @@ final class PatternsTests: XCTestCase {
 
     // MARK: the registry (15a: bars, bars-bold; 15b: wave, ripple, landscape, then ring, tatewaku)
 
-    func testEveryPatternButStippleHasARenderer() {
-        // Rewritten for build 15b step 2: only `stipple` is left to fall back.
-        for key in [VisualizerKey.bars, .barsBold, .wave, .ripple, .rain, .lantern, .tatewaku, .ring, .landscape] {
+    func testEveryPatternHasARenderer() {
+        // Rewritten for BRIEF25 (Expo c6539cd): `stipple` is drawn too, so
+        // no key falls back any more.
+        for key in VisualizerKey.allCases {
             XCTAssertTrue(PatternRegistry.isDrawable(key))
             XCTAssertEqual(PatternRegistry.rendererKey(key), key)
         }
-        XCTAssertFalse(PatternRegistry.isDrawable(.stipple))
-        XCTAssertEqual(PatternRegistry.rendererKey(.stipple), .bars)
-        XCTAssertEqual(Set(PatternRegistry.renderers.keys), Set(VisualizerKey.allCases.filter { $0 != .stipple }))
+        XCTAssertEqual(Set(PatternRegistry.renderers.keys), Set(VisualizerKey.allCases))
+        XCTAssertEqual(PatternRegistry.renderers[.stipple]?.budget, stippleBudget())
+        XCTAssertEqual(PatternRegistry.renderers[.stipple]?.plateBudget, stippleBudget(.plate))
     }
 
     func testWithTheRealRegistryWhatEachStageDrawsToday() {
@@ -158,7 +159,13 @@ final class PatternsTests: XCTestCase {
         XCTAssertEqual(drawn(.synced, .wave), .wave)
         XCTAssertEqual(drawn(.synced, .ring), .ring)
         XCTAssertEqual(drawn(.synced, .tatewaku), .tatewaku)
-        XCTAssertEqual(drawn(.synced, .stipple), .bars)
+        // BRIEF25: `stipple` draws as itself on the synced stage, between
+        // its lines and on the nameplate (it was `bars` / `bars-bold`).
+        XCTAssertEqual(drawn(.synced, .stipple), .stipple)
+        XCTAssertEqual(drawn(.interlude, .stipple), .stipple)
+        XCTAssertEqual(drawn(.nameplate, .stipple), .stipple)
+        XCTAssertEqual(drawn(.sheet, .stipple), .barsBold)
+        XCTAssertEqual(drawn(.clock, .stipple), .bars)
         XCTAssertEqual(drawn(.synced, nil), .bars)
         XCTAssertEqual(drawn(.interlude, .ripple), .ripple)
         XCTAssertEqual(drawn(.interlude, .tatewaku), .tatewaku)
@@ -200,6 +207,8 @@ final class PatternsTests: XCTestCase {
         }
     }
 
+    // From here the registries are ones without `stipple` (BRIEF25: the
+    // real one draws it; the stand-in is a provision, as in Expo).
     func testOnTheNameplateAPatternWithoutARendererIsDrawnAsItsStandIn() {
         let today = only([.bars, .barsBold, .wave, .ripple, .tatewaku, .ring, .landscape])
         let plan = planStageVisualizer(stage: .nameplate, songPattern: .stipple, drawable: today)
@@ -234,13 +243,14 @@ final class PatternsTests: XCTestCase {
         XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: today))
     }
 
-    func testWithTodaysRegistryEveryPatternShowsOnTheNameplateAsOneOfTheNineDrawn() {
+    // Rewritten for BRIEF25: ten of ten, each as itself (`stipple` was
+    // `bars-bold` there).
+    func testWithTodaysRegistryEveryPatternShowsOnTheNameplateAsItself() {
         let drawn = VisualizerKey.allCases.map {
             planStageVisualizer(stage: .nameplate, songPattern: $0, drawable: PatternRegistry.isDrawable).key
         }
-        for key in drawn { XCTAssertTrue(PatternRegistry.isDrawable(key)) }
+        XCTAssertEqual(drawn, VisualizerKey.allCases)
         XCTAssertEqual(drawn.filter { $0 == .bars }.count, 1)
-        XCTAssertEqual(Set(drawn), Set([.bars, .barsBold, .wave, .ripple, .rain, .lantern, .tatewaku, .ring, .landscape]))
     }
 
     // MARK: the synced song between its lines (§9.4 decision 5, Expo da8a87c)
@@ -281,7 +291,8 @@ final class PatternsTests: XCTestCase {
         XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: { $0 == .bars }))
         XCTAssertFalse(interludeShowsClock(songPattern: .ring, drawable: PatternRegistry.isDrawable))
         XCTAssertFalse(interludeShowsClock(songPattern: .tatewaku, drawable: PatternRegistry.isDrawable))
-        XCTAssertTrue(interludeShowsClock(songPattern: .stipple, drawable: PatternRegistry.isDrawable))
+        // BRIEF25: drawn as itself, `stipple` keeps the print area too.
+        XCTAssertFalse(interludeShowsClock(songPattern: .stipple, drawable: PatternRegistry.isDrawable))
     }
 
     func testLineClearance() {
